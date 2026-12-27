@@ -57,3 +57,35 @@ does not go into Stocker, and this page says so.
 
 The result of Stocker's rating rules on the same years had been seen, date by date. Which kinds of input tend to matter is
 known from published research that covers part of these years. Both make the sealed test a little easier than the future.
+
+# Results, 28 December 2026
+
+## Choosing period, November 2014 to November 2019 (21 dates)
+
+| Candidate | Lead over the S&P 500 fund, a year | Dates ahead |
+|---|---|---|
+| Fixed | -3.5% | 4 |
+| Straight-line model | -2.6% | 7 |
+| **Decision trees** | **+3.3%** | **11** |
+| Average of both models | -1.2% | 10 |
+
+All 1,000 companies together trailed the fund by 1.8% a year. Missing companies flattered these figures by about 2.5 points a
+year, so the real lead of the trees was nearer 0.8%, most of it from the three dates in 2019. They went to the sealed test.
+
+## Sealed period, November 2020 to November 2025 (21 dates)
+
+| | A year |
+|---|---|
+| Lead of the trees before the correction | -7.2% |
+| Lead after the correction for missing companies (1.1 points) | -8.3% |
+| 90% range | -11.6% to -6.1% |
+| Dates ahead of the fund | 4 of 21 |
+
+**It did not pass, so the ranking is not in Stocker.** The trees had learned from years when fast-growing software companies
+won, and bought them in 2021 before they fell. This is what training on past prices usually does: it learns the last winners.
+
+The sealed years have now been seen. Any further method tuned until it "passes" them would prove nothing. Only new months can
+test a new method, which is what Track record collects.
+
+One input fault was noticed after the choice and left as it was: two smaller companies (TMP, BFC) still carried a market value
+far too high. Two in 1,000 cannot change the result.
