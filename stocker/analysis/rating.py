@@ -116,8 +116,9 @@ def rate(data: Financials, group: str, answers: dict[str, Answer], value: Value 
     if business.plain is not None and business.plain < 30:
         return Rating(AVOID, ["weak_business"])
     # Banks live on borrowed money. Their mark reaches 15 at 5% of own money, near what large banks must keep.
-    # Life insurers hold savings for others, so only a very thin cushion (3%) counts there.
-    if debts.plain is not None and debts.plain < {BANK: 15, INSURER: 1}.get(group, 25):
+    # What an insurer owes is mostly savings and claims it holds for others, so a thin
+    # cushion lowers its score but is never called too much debt.
+    if debts.plain is not None and debts.plain < {BANK: 15, INSURER: 0}.get(group, 25):
         return Rating(AVOID, ["weak_debts"])
     if missing:
         return Rating(UNKNOWN, [f"missing_{q}" for q in missing])

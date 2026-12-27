@@ -114,7 +114,7 @@ def tidy_name(name: str) -> str:
     name = re.sub(r"\s*\((?:THE|DE|NEW)\)$", "", name, flags=re.I)
     short = _ENDINGS.sub("", name).rstrip(" ,&")
     if len(short) >= 2 and short.upper() not in ("THE", "FIRST"):
-        name = short
+        name = re.sub(r"^the ", "", short, flags=re.I) if short != name else name
     if name.upper() in _FORMS:
         return _FORMS[name.upper()]
     if name != name.upper() or len(name) <= 4:
