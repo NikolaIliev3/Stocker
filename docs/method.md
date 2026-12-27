@@ -84,7 +84,7 @@ sale. The rules were fixed before the test and were not changed after it.
 | Rating | Average against the fund | Typical company | Lost over 30% in the year |
 |---|---|---|---|
 | Attractive | -1.1% | -3.4% | 8% |
-| Fair | -1.9% | -3.8% | 7% |
+| Fair | -1.9% | -3.7% | 7% |
 | Expensive | -2.8% | -5.1% | 9% |
 | Avoid | +1.9% | -7.7% | 17% |
 

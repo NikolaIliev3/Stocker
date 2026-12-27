@@ -77,4 +77,4 @@ python tools/build_companies.py FOLDER  # rebuild the table of companies from th
 ```
 
 How the analysis works is described in [docs/method.md](docs/method.md). The previous version, made for short-term
-trading, is kept under the tag `old-stocker`.
+trading, stays in the history: [the last commit with it](https://github.com/NikolaIliev3/Stocker/tree/9dd8300dae1b58bebb53fe8828be4741de04a7a6).
