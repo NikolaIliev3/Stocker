@@ -39,6 +39,19 @@ class _SystemTrust(HTTPAdapter):
         return super().proxy_manager_for(*args, **kwargs)
 
 
+def tidy(days: int = 120) -> int:
+    """Remove saved copies nobody has renewed for months."""
+    gone = 0
+    for path in paths.cache_dir().iterdir():
+        try:
+            if time.time() - path.stat().st_mtime > days * 86400:
+                path.unlink()
+                gone += 1
+        except OSError as error:
+            log.info("Saved copy not removed: %s", error)
+    return gone
+
+
 def new_session(user_agent: str) -> requests.Session:
     session = requests.Session()
     session.mount("https://", _SystemTrust(pool_maxsize=16))
@@ -100,14 +113,17 @@ class Source:
         raise SourceError("source_unreachable", problem, source=self.name)
 
     def get(self, url: str, params: dict | None = None, max_age: float = 86400,
-            parse=json.loads, fresh: bool = False) -> Reply:
+            parse=json.loads, fresh: bool = False, passing: tuple[str, ...] = ()) -> Reply:
         """Download with a saved copy.
 
         A copy younger than ``max_age`` seconds is reused. If the source is
         down, an older copy is returned marked ``stale`` so the page can say so.
+        ``passing`` names parameters that change from day to day, such as an end
+        date. They do not count when looking for the saved copy.
         """
+        lasting = {k: v for k, v in (params or {}).items() if k not in passing}
         key = hashlib.sha256(
-            (url + json.dumps(params or {}, sort_keys=True)).encode()
+            (url + json.dumps(lasting, sort_keys=True)).encode()
         ).hexdigest()[:32]
         path = paths.cache_dir() / f"{key}.gz"
         saved = None

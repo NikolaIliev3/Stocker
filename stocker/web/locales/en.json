@@ -614,5 +614,6 @@
  "error.claude_limit": "This could pass your monthly limit of {limit}. You have spent about {spent}. The limit is in Settings.",
  "error.update_damaged": "The new version did not match its fingerprint and was not installed.",
  "error.update_failed": "The new version did not pass its test and was not installed. Your version is unchanged.",
- "error.update_by_git": "A new version is available. This copy of Stocker is a Git folder, so update it with git pull."
+ "error.update_by_git": "A new version is available. This copy of Stocker is a Git folder, so update it with git pull.",
+ "moved.failed": "Your old holdings could not be brought over, so the portfolio may look empty. Nothing was deleted, and Stocker will try again next time it starts. Details: {detail}"
 }

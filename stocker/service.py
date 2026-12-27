@@ -313,6 +313,10 @@ class Service:
                 return self._summary(*self.analysis(symbol))
             except StockerError as error:
                 return {"symbol": symbol, "error": error.as_dict()}
+            except Exception as error:
+                log.exception("Analysis of %s failed", symbol)
+                return {"symbol": symbol,
+                        "error": {"code": "failed", "params": {}, "detail": f"{type(error).__name__}: {error}"}}
         with ThreadPoolExecutor(4) as pool:
             return list(pool.map(one, symbols))
 
@@ -575,7 +579,9 @@ class Service:
             for what, mark, params in found:
                 # The key holds the reporting period, so one event is told once.
                 key = f"{symbol}:{what}:{mark}"
-                if not self.store.rows("SELECT 1 FROM alerts WHERE key = ?", key):
+                with self.store.changes():  # The button and the timer may both be checking.
+                    if self.store.rows("SELECT 1 FROM alerts WHERE key = ?", key):
+                        continue
                     self.store.run("INSERT INTO alerts (key, symbol, kind, made, params) VALUES (?,?,?,?,?)", key,
                                    symbol, what, now(), _json({**params, "currency": report["currency"]}))
                     added += 1

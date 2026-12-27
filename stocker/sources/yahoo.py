@@ -12,6 +12,7 @@ import logging
 import threading
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from functools import wraps
 
 from ..errors import NotFound, SourceError, StockerError
 from ..financials import Financials, Origin, Period
@@ -83,6 +84,18 @@ class History:
                        self.close[i - 1] if i else None, None, self.name, self.exchange, self.kind)
 
 
+def _readable(function):
+    """An answer in a shape Stocker does not know is a failure of the source, and is reported as one."""
+    @wraps(function)
+    def guarded(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError) as error:
+            log.exception("Yahoo answer not understood: %s", function.__name__)
+            raise SourceError("source_unreadable", f"{type(error).__name__}: {error}", source="Yahoo Finance") from error
+    return guarded
+
+
 def _parse_history(symbol: str, reply: Reply) -> History:
     chart = (reply.data or {}).get("chart", {})
     if not chart.get("result"):
@@ -130,6 +143,7 @@ def _parse_history(symbol: str, reply: Reply) -> History:
                    reply.fetched, reply.stale)
 
 
+@_readable
 def history(symbol: str, fresh: bool = False) -> History:
     """All daily prices, dividends and splits Yahoo has."""
     start = 946684800  # 2000-01-01; "range=max" would switch to monthly prices.
@@ -137,22 +151,8 @@ def history(symbol: str, fresh: bool = False) -> History:
         hour=0, minute=0, second=0, microsecond=0).timestamp())
     reply = source().get(f"{HOST}/v8/finance/chart/{symbol}",
                          {"period1": start, "period2": end, "interval": "1d", "events": "div,split"},
-                         max_age=3600, fresh=fresh)
+                         max_age=3600, fresh=fresh, passing=("period2",))
     return _parse_history(symbol, reply)
-
-
-def last_prices(symbols: list[str]) -> dict[str, float]:
-    """Newest close for many symbols at once. Unknown symbols are left out."""
-    found: dict[str, float] = {}
-    for i in range(0, len(symbols), 20):
-        batch = symbols[i:i + 20]
-        reply = source().get(f"{HOST}/v8/finance/spark",
-                             {"symbols": ",".join(batch), "range": "5d", "interval": "1d"}, max_age=3600)
-        for symbol, row in (reply.data or {}).items():
-            closes = [c for c in (row.get("close") or []) if c]
-            if closes:
-                found[symbol] = closes[-1]
-    return found
 
 
 def _secret(renew: bool = False) -> str:
@@ -172,6 +172,7 @@ def _secret(renew: bool = False) -> str:
         return _crumb
 
 
+@_readable
 def quotes(symbols: list[str]) -> dict[str, dict]:
     """Yahoo's own summary, used as a second opinion on market value."""
     found = {}
@@ -192,8 +193,13 @@ def quotes(symbols: list[str]) -> dict[str, dict]:
 def summary(symbol: str, modules: str) -> dict:
     for renew in (False, True):
         try:
+            crumb = _secret(renew)
+        except SourceError:
+            crumb = ""  # The request will fail too, but a saved copy may exist.
+        try:
             reply = source().get(f"{HOST}/v10/finance/quoteSummary/{symbol}",
-                                 {"modules": modules, "crumb": _secret(renew)}, max_age=12 * 3600)
+                                 {"modules": modules, "crumb": crumb}, max_age=12 * 3600,
+                                 passing=("crumb",))
             return (reply.data["quoteSummary"]["result"] or [{}])[0]
         except NotFound:
             return {}
@@ -203,6 +209,7 @@ def summary(symbol: str, modules: str) -> dict:
     return {}
 
 
+@_readable
 def search(words: str) -> list[dict]:
     reply = source().get(f"{HOST}/v1/finance/search",
                          {"q": words, "quotesCount": 12, "newsCount": 0}, max_age=7 * 86400)
@@ -211,6 +218,7 @@ def search(words: str) -> list[dict]:
             for q in reply.data.get("quotes", []) if q.get("quoteType") == "EQUITY" and q.get("symbol")]
 
 
+@_readable
 def news(symbol: str, count: int = 8) -> list[dict]:
     reply = source().get(f"{HOST}/v1/finance/search",
                          {"q": symbol, "quotesCount": 0, "newsCount": count}, max_age=3 * 3600)
@@ -256,7 +264,8 @@ def _timeseries(symbol: str, kinds: list[str]) -> dict[str, list[tuple[date, flo
     now = int(datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
     reply = source().get(
         f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{symbol}",
-        {"symbol": symbol, "type": types, "period1": 1262304000, "period2": now + 2 * 86400}, max_age=86400)
+        {"symbol": symbol, "type": types, "period1": 1262304000, "period2": now + 2 * 86400}, max_age=86400,
+        passing=("period2",))
     found: dict[str, list] = {}
     for block in reply.data.get("timeseries", {}).get("result") or []:
         kind = block["meta"]["type"][0]
@@ -267,6 +276,7 @@ def _timeseries(symbol: str, kinds: list[str]) -> dict[str, list[tuple[date, flo
     return found
 
 
+@_readable
 def debt_and_shares(symbol: str) -> dict[str, tuple[date, float]]:
     """Newest quarterly debt Yahoo shows, for US companies whose filing splits it by segment."""
     rows = _timeseries(symbol, ["quarterly"])
@@ -278,6 +288,7 @@ def debt_and_shares(symbol: str) -> dict[str, tuple[date, float]]:
     return found
 
 
+@_readable
 def statements(symbol: str, name: str) -> Financials:
     rows = _timeseries(symbol, ["annual", "quarterly", "trailing"])
     if "annualNetIncomeCommonStockholders" not in rows or "annualTotalAssets" not in rows:
@@ -338,12 +349,13 @@ def statements(symbol: str, name: str) -> Financials:
     return result
 
 
+@_readable
 def industry(symbol: str) -> str | None:
-    """Yahoo's name for the company's industry, such as 'banks-diversified'."""
-    try:
-        return summary(symbol, "assetProfile")["assetProfile"].get("industryKey")
-    except (KeyError, TypeError, StockerError):
-        return None
+    """Yahoo's name for the company's industry, such as 'banks-diversified'.
+
+    A failed download is raised, because a bank judged by the rules for a
+    factory would get a wrong rating without anyone noticing."""
+    return (summary(symbol, "assetProfile").get("assetProfile") or {}).get("industryKey")
 
 
 def next_report(symbol: str) -> date | None:

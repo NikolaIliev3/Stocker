@@ -101,7 +101,7 @@ def create(store: Store, service: Service | None = None, reader: claude_reader.R
             "claude_limit": claude_reader.limit(store), "claude_spent": round(claude_reader.spent(store), 4),
             "claude_key": bool(claude_reader.saved_key()), "version": __version__,
             "folder": str(paths.data_dir()), "moved": store.setting("old_data_moved"),
-            "moved_seen": store.setting("moved_seen", False),
+            "moved_seen": store.setting("moved_seen", False), "move_problem": store.setting("move_problem"),
         }
 
     @app.get("/api/settings")

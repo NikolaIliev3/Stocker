@@ -47,6 +47,7 @@ function show() {
 }
 
 function welcome() {
+  if (state.settings.move_problem) note(t('moved.failed', { detail: state.settings.move_problem }), 'bad');
   const m = state.settings.moved;
   if (!m || state.settings.moved_seen) return;
   const close = () => { box.remove(); api('settings', { body: { moved_seen: true } }).catch((error) => note(explain(error), 'bad')); };

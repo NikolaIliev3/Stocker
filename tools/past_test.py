@@ -85,12 +85,15 @@ def _known(job) -> list[tuple]:
         row = peers.make_row(data, history.split_factor)
         if row:
             found.append((day, data, worth, row))
-    return found
+    # On disk, because all companies on all dates together do not fit in memory.
+    (folder / "known" / f"{symbol}.pickle").write_bytes(pickle.dumps(found))
+    return [(day, worth, row) for day, _, worth, row in found]
 
 
 def _judge(job) -> list[tuple]:
     """Rates one company on every date, beside the companies known then."""
-    folder, symbol, known, rates = job
+    folder, symbol, rates = job
+    known = pickle.loads((folder / "known" / f"{symbol}.pickle").read_bytes())  # noqa: S301
     history = pickle.loads((folder / "prices" / f"{symbol}.pickle").read_bytes())  # noqa: S301
     found = []
     for day, data, worth, _ in known:
@@ -104,7 +107,8 @@ def _judge(job) -> list[tuple]:
         for outcome in outcomes.values():  # Buy and sell once, against a fund that is simply held.
             outcome["company"] = (1 + outcome["company"]) * (1 - COST) ** 2 - 1
             outcome["ahead"] = outcome["company"] - outcome["market"]
-        found.append((day, symbol, result.rating.verdict, result.rating.reasons[0] if result.rating.reasons else "", outcomes))
+        reason = result.rating.reasons[0] if result.rating.reasons else ""
+        found.append((day, symbol, result.rating.verdict, reason, outcomes))
     return found
 
 
@@ -116,16 +120,16 @@ def rate(folder: Path) -> None:
     company.peer_scores = lambda *_: {}  # Only the page needs these, and they take most of the time.
     rows, _ = peers.bundled()
     jobs = [(folder, r.cik, r.symbol, r.sic) for r in rows if (folder / "prices" / f"{r.symbol}.pickle").exists()]
-    with ProcessPoolExecutor() as pool:
-        known = list(pool.map(_known, jobs, chunksize=10))
+    (folder / "known").mkdir(exist_ok=True)
     ROWS, WORTH = defaultdict(list), defaultdict(dict)
-    for company_known in known:
-        for day, _, worth, row in company_known:
-            ROWS[day].append(row)
-            WORTH[day][row.cik] = worth
+    with ProcessPoolExecutor() as pool:
+        for company_known in pool.map(_known, jobs, chunksize=10):
+            for day, worth, row in company_known:
+                ROWS[day].append(row)
+                WORTH[day][row.cik] = worth
+    print(f"{len(jobs)} companies read", flush=True)
     with ProcessPoolExecutor() as pool:  # Started now, so that it holds the tables above.
-        judged = [r for rows in pool.map(_judge, [(folder, j[2], k, rates) for j, k in zip(jobs, known)], chunksize=10)
-                  for r in rows]
+        judged = [r for found in pool.map(_judge, [(folder, j[2], rates) for j in jobs], chunksize=10) for r in found]
     (folder / "past_ratings.pickle").write_bytes(pickle.dumps(judged))
     report(judged)
 
@@ -147,7 +151,8 @@ def report(judged: list[tuple]) -> None:
     print(json.dumps({k: v for k, v in out.items() if k != "summary"}))
     print(Counter(verdict for _, _, verdict, _, _ in judged))
     for verdict, spans in summary.items():
-        print(verdict, {m: (s["count"], round(s["average"], 4), round(s["typical"], 4), round(s["ahead"], 3)) for m, s in spans.items()})
+        print(verdict, {m: (s["count"], round(s["average"], 4), round(s["typical"], 4), round(s["ahead"], 3))
+                        for m, s in spans.items()})
     for day, value in leads.items():
         print(day, len(by_date[day]), f"{value:+.1%}")
 

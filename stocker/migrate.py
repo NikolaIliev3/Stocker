@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -73,12 +74,16 @@ def _day(text, fallback: date) -> date:
         return fallback
 
 
-def _items(data, key: str) -> list:
+def _items(data, key: str, name: str, summary: Summary) -> list:
+    """The entries of one old file. A file of another shape is named, not guessed at."""
+    if isinstance(data, dict) and key:
+        data = data.get(key)
     if data is None:
         return []
-    if isinstance(data, dict):
-        data = data.get(key, [])
-    return list(data.values()) if isinstance(data, dict) else list(data)
+    if not isinstance(data, (dict, list)):
+        summary.skipped.append(name)
+        return []
+    return list(data.values()) if isinstance(data, dict) else data
 
 
 def run(store: Store, folder: Path | None = None) -> Summary | None:
@@ -101,11 +106,11 @@ def run(store: Store, folder: Path | None = None) -> Summary | None:
             content[name] = None
     today = date.today()
     with store.changes():
-        for item in _items(content["holdings.json"], "holdings"):
+        for item in _items(content["holdings.json"], "holdings", "holdings.json", summary):
             try:
                 symbol = str(item["symbol"]).strip().upper()
                 shares, price = float(item["quantity"]), float(item["buy_price"])
-                if not symbol or shares <= 0 or price <= 0:
+                if not symbol or not (0 < shares < math.inf and 0 < price < math.inf):
                     raise ValueError("empty or not positive")
             except (KeyError, TypeError, ValueError) as error:
                 summary.skipped.append(f"holdings.json: {json.dumps(item, ensure_ascii=False)[:120]} ({error})")
@@ -118,14 +123,14 @@ def run(store: Store, folder: Path | None = None) -> Summary | None:
             store.add_transaction("deposit", day, cost, "USD", 1.0, source="old_app", parent=buy)
             summary.holdings += 1
             summary.holdings_cost += cost
-        for item in (content["monitored_stocks.json"] or {}).values():
-            symbol = str(item.get("symbol", "")).upper() if isinstance(item, dict) else ""
+        for item in _items(content["monitored_stocks.json"], "", "monitored_stocks.json", summary):
+            symbol = str(item.get("symbol") or "" if isinstance(item, dict) else item or "").strip().upper()
             if symbol:
                 store.run("INSERT OR IGNORE INTO watched (symbol, added) VALUES (?, ?)", symbol, now())
                 summary.watched += 1
         for name, key, kind in (("predictions.json", "predictions", "prediction"),
                                 ("portfolio.json", "trades", "paper_trade"), ("alerts.json", "alerts", "alert")):
-            for item in _items(content[name], key):
+            for item in _items(content[name], key, name, summary):
                 if not isinstance(item, dict):
                     summary.skipped.append(f"{name}: {str(item)[:120]}")
                     continue
@@ -135,7 +140,9 @@ def run(store: Store, folder: Path | None = None) -> Summary | None:
                           json.dumps(item, ensure_ascii=False))
                 field_name = {"prediction": "predictions", "paper_trade": "trades", "alert": "alerts"}[kind]
                 setattr(summary, field_name, getattr(summary, field_name) + 1)
-        choices = content["preferences.json"] or {}
+        choices = content["preferences.json"]
+        if not isinstance(choices, dict):
+            choices = {}
         if choices.get("language") in ("en", "bg"):
             store.set("language", choices["language"])
         if choices.get("theme") in ("light", "dark"):

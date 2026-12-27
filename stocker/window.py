@@ -17,7 +17,7 @@ from pathlib import Path
 
 from werkzeug.serving import make_server
 
-from . import __version__, migrate, paths, server
+from . import __version__, migrate, net, paths, server
 from .errors import StockerError
 from .store import Store
 
@@ -145,9 +145,15 @@ def run(way: str | None = None) -> int:
         return 1
     log.info("Stocker %s on Python %s", __version__, sys.version.split()[0])
     store = Store()
-    moved = migrate.run(store)
-    if moved:
-        log.info("Old data moved: %s", moved)
+    try:
+        moved = migrate.run(store)
+        if moved:
+            log.info("Old data moved: %s", moved)
+        store.set("move_problem", None)
+    except Exception as error:  # The page says so, and the next start tries again.
+        log.exception("Old data not moved")
+        store.set("move_problem", f"{type(error).__name__}: {error}")
+    net.tidy()
     app = server.create(store)
     parts = app.extensions["stocker"]
     web = make_server("127.0.0.1", 0, app, threaded=True)
