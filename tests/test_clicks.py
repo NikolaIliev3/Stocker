@@ -221,9 +221,8 @@ def test_a_source_that_is_down_is_named(window, down, place):
         window.locator(".page button.main").click()
     if place == "companies":
         window.locator("input[role=combobox]").first.fill("goo")
-    window.wait_for_timeout(700)
-    text = window.locator("body").inner_text()
-    assert re.search(r"could not|cannot|did not answer|not available|unavailable|no price|does not answer|did not give", text), text[:600]
+    said = "could not|cannot|did not answer|not available|unavailable|no price|does not answer|did not give"
+    window.wait_for_function("(said) => new RegExp(said).test(document.body.innerText)", arg=said, timeout=15_000)
     assert window.problems == [] and raw(window) == []
 
 
