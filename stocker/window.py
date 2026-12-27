@@ -55,6 +55,10 @@ class OneCopy:
             return False
         return True
 
+    def release(self) -> None:
+        self.note.unlink(missing_ok=True)
+        self._file.close()
+
     def tell(self, address: str) -> None:
         self.note.write_text(json.dumps({"address": address}), encoding="utf-8")
         if os.name != "nt":
@@ -63,7 +67,9 @@ class OneCopy:
     def other(self) -> str | None:
         try:
             address = json.loads(self.note.read_text(encoding="utf-8"))["address"]
-            urllib.request.urlopen(address, timeout=3).close()  # noqa: S310 - our own local address
+            # The page answers only with the cookie from its first answer. No proxy may stand between.
+            visit = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor())
+            visit.open(address, timeout=3).close()
             return address
         except (OSError, ValueError, KeyError):
             return None
@@ -167,6 +173,6 @@ def run(way: str | None = None) -> int:
         pass
     finally:
         web.shutdown()
-        copy.note.unlink(missing_ok=True)
+        copy.release()
         store.close()
     return 0

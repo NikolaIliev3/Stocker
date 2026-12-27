@@ -615,5 +615,15 @@
  "error.update_damaged": "The new version did not match its fingerprint and was not installed.",
  "error.update_failed": "The new version did not pass its test and was not installed. Your version is unchanged.",
  "error.update_by_git": "A new version is available. This copy of Stocker is a Git folder, so update it with git pull.",
- "moved.failed": "Your old holdings could not be brought over, so the portfolio may look empty. Nothing was deleted, and Stocker will try again next time it starts. Details: {detail}"
+ "moved.failed": "Your old holdings could not be brought over, so the portfolio may look empty. Nothing was deleted, and Stocker will try again next time it starts. Details: {detail}",
+ "error.no_prices": "No shares were found under the symbol {symbol}. Search by the company's name instead.",
+ "data.shares_from_average": "The report does not state the number of shares on its date, so the average for the period is used.",
+ "col.average_lead": "Average lead after a year",
+ "col.typical_lead": "Typical lead",
+ "col.fell": "Lost over 30%",
+ "col.ratings": "Ratings",
+ "past.avoid": "The average for Avoid comes from a few shares that rose a great deal. The typical one did worse, and {avoid} of them lost over 30% in a year, against {attractive} of those rated Attractive. In this test the ratings helped to avoid large losses, not to find winners.",
+ "past.weights": "The first sentence gives every date the same weight. The table counts every rating once.",
+ "ideas.past": "In a test on past dates, companies like these did {lead} a year worse than an S&P 500 fund on average. Use the list as a starting point for your own reading, not as a list to buy.",
+ "error.no_symbol": "Choose a company first."
 }

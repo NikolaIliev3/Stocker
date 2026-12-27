@@ -64,7 +64,7 @@ export async function ideasPage(root, alive) {
   const show = (data) => put(root, h('h1', {}, data.companies.length ? t('ideas.found', { n: data.companies.length, count: data.companies.length }) : t('ideas.nothing')),
     h('p', { class: 'intro' }, t('ideas.how', { all: number(data.looked_at, 0), passed: number(data.passed, 0), day: day(data.table_made) })),
     data.companies.length > 0 && companyRows(data.companies), data.failed.length > 0 && h('p', { class: 'mark' }, t('ideas.failed', { names: data.failed.join(', ') })),
-    h('p', { class: 'fine' }, t('ideas.warning')), h('div', { class: 'buttons' }, h('button', { class: 'plain', onclick: start }, t('ideas.again'))));
+    pastWarning(data.past), h('p', { class: 'fine' }, t('ideas.warning')), h('div', { class: 'buttons' }, h('button', { class: 'plain', onclick: start }, t('ideas.again'))));
   if (state.ideas) return show(state.ideas);
   put(root, h('h1', {}, t('ideas.title')), h('p', { class: 'intro' }, t('ideas.intro')), h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: start }, t('ideas.start'))));
 }
@@ -88,6 +88,14 @@ function results(table, months = [3, 6, 12]) {
   return h('table', { class: 'plain-table' }, h('thead', {}, h('tr', {}, h('th', {}, t('col.rating')), months.map((m) => h('th', {}, t('record.after', { n: m, count: m }))))), h('tbody', {}, ['attractive', 'fair', 'expensive', 'avoid'].filter((v) => table[v]).map((v) => h('tr', {}, h('th', { scope: 'row' }, t('verdict.' + v)), months.map((m) => { const cell = table[v][m]; return h('td', {}, cell ? [percent(cell.average, 1, true), h('small', {}, t('record.cell', { ahead: percent(cell.ahead, 0), n: cell.count, count: number(cell.count, 0) }))] : t('none')); })))));
 }
 
+const pastWarning = (past) => past && !past.beats && h('p', { class: 'mark' }, t('ideas.past', { lead: percent(Math.abs(past.lead), 1) }));
+
+function pastResults(past) {
+  const cell = (v) => past.summary[v][12];
+  return h('table', { class: 'plain-table' }, h('thead', {}, h('tr', {}, ['rating', 'average_lead', 'typical_lead', 'fell', 'ratings'].map((c) => h('th', {}, t('col.' + c))))),
+    h('tbody', {}, ['attractive', 'fair', 'expensive', 'avoid'].filter(cell).map((v) => h('tr', {}, h('th', { scope: 'row' }, t('verdict.' + v)), h('td', {}, percent(cell(v).average, 1, true)), h('td', {}, percent(cell(v).typical, 1, true)), h('td', {}, percent(past.fell[v], 0)), h('td', {}, number(cell(v).count, 0))))));
+}
+
 export async function recordPage(root, alive) {
   document.title = `${t('nav.record')} | Stocker`;
   const r = await load(root, alive, 'record', 'record.loading', () => recordPage(root, alive));
@@ -96,7 +104,7 @@ export async function recordPage(root, alive) {
   const old = { prediction: 0, paper_trade: 0, alert: 0 }; r.archive.forEach((a) => { old[a.kind] += 1; });
   put(root, h('h1', {}, t(known ? 'record.title' : 'record.title_waiting')), h('p', { class: 'intro' }, r.first ? t('record.since', { day: day(r.first), n: r.ratings.length, count: r.ratings.length }) : t('record.empty')),
     known && [results(r.summary), h('p', { class: 'fine' }, t('record.how'))],
-    past && h('section', {}, h('h2', {}, t('past.title')), h('p', {}, t(past.beats ? 'past.beats' : 'past.fails', { from: day(past.from, 'month'), to: day(past.to, 'month'), lead: percent(Math.abs(past.lead), 1) })), results(past.summary, [12]), h('ul', { class: 'data-notes' }, ['past.rules', 'past.survivors', 'past.costs'].map((k) => h('li', {}, t(k, { companies: number(past.companies, 0), dates: number(past.dates, 0), cost: percent(past.cost, 2) }))))),
+    past && h('section', {}, h('h2', {}, t('past.title')), h('p', {}, t(past.beats ? 'past.beats' : 'past.fails', { from: day(past.from, 'month'), to: day(past.to, 'month'), lead: percent(Math.abs(past.lead), 1) })), pastResults(past), h('p', {}, t('past.avoid', { attractive: percent(past.fell.attractive, 0), avoid: percent(past.fell.avoid, 0) })), h('ul', { class: 'data-notes' }, ['past.weights', 'past.rules', 'past.survivors', 'past.costs'].map((k) => h('li', {}, t(k, { companies: number(past.companies, 0), dates: number(past.dates, 0), cost: percent(past.cost, 2) }))))),
     r.ratings.length > 0 && h('details', { class: 'more', open: r.ratings.length < 15 }, h('summary', {}, t('record.all', { n: r.ratings.length, count: r.ratings.length })), h('table', { class: 'plain-table' }, h('thead', {}, h('tr', {}, ['day', 'company', 'rating', 'price'].map((c) => h('th', {}, t('col.' + c))), [3, 6, 12].map((m) => h('th', {}, t('record.after', { n: m, count: m }))))), h('tbody', {}, r.ratings.map((x) => h('tr', {}, h('td', {}, day(x.day, 'short')), h('th', { scope: 'row' }, h('a', { href: '#/company/' + encodeURIComponent(x.symbol) }, x.symbol)), h('td', {}, t('verdict.' + x.verdict)), h('td', {}, money(x.price, x.currency)), [3, 6, 12].map((m) => h('td', {}, x.outcomes[m] ? percent(x.outcomes[m].ahead, 1, true) : t('record.not_yet')))))))),
     r.archive.length > 0 && h('details', { class: 'more' }, h('summary', {}, t('record.archive')), h('p', {}, t('record.archive_why')), h('table', { class: 'plain-table' }, h('tbody', {}, r.archive.map((a) => { let b = {}; try { b = JSON.parse(a.body); } catch { /* shown as it is */ } return h('tr', {}, h('td', {}, day(a.day, 'short')), h('td', {}, t('archive.' + a.kind)), h('td', {}, a.symbol), h('td', {}, [b.action, b.strategy, b.status, b.message].filter(Boolean).join(', ')), h('td', {}, b.entry_price ? money(b.entry_price) : '')); })))));
 }

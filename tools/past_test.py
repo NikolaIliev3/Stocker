@@ -3,6 +3,7 @@ compares what followed with an S&P 500 fund.
 
     python tools/past_test.py prices <folder>   downloads daily prices
     python tools/past_test.py rate <folder>     rates and writes stocker/bundled/past_test.json
+    python tools/past_test.py report <folder>   writes that file again from the saved ratings
 
 ``<folder>`` is the one tools/build_companies.py uses. The rules are the ones the
 app uses, unchanged. Two facts to keep in mind when reading the result: the
@@ -144,9 +145,15 @@ def report(judged: list[tuple]) -> None:
             by_date[day].append(outcomes[12]["ahead"])
     leads = {day: mean(v) for day, v in sorted(by_date.items()) if len(v) >= 5}
     lead = mean(leads.values())
+    yearly = defaultdict(list)
+    for _, _, verdict, _, outcomes in judged:
+        if 12 in outcomes:
+            yearly[verdict].append(outcomes[12]["company"])
+    fell = {verdict: sum(x < -0.3 for x in v) / len(v) for verdict, v in yearly.items()}
     out = {"from": min(leads).isoformat(), "to": (max(leads) + timedelta(days=365)).isoformat(), "dates": len(leads),
            "companies": len({s for _, s, *_ in judged}), "cost": COST, "beats": lead > 0, "lead": lead,
-           "ahead_dates": sum(x > 0 for x in leads.values()), "summary": summary}
+           "ahead_dates": sum(x > 0 for x in leads.values()), "summary": summary,
+           "fell": fell}
     (paths.BUNDLED / "past_test.json").write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in out.items() if k != "summary"}))
     print(Counter(verdict for _, _, verdict, _, _ in judged))
@@ -158,4 +165,7 @@ def report(judged: list[tuple]) -> None:
 
 
 if __name__ == "__main__":
-    {"prices": prices, "rate": rate}[sys.argv[1]](Path(sys.argv[2]))
+    def again(folder: Path) -> None:
+        report(pickle.loads((folder / "past_ratings.pickle").read_bytes()))  # noqa: S301
+
+    {"prices": prices, "rate": rate, "report": again}[sys.argv[1]](Path(sys.argv[2]))

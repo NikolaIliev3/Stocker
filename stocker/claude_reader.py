@@ -233,7 +233,7 @@ def report_parts(page: dict, cik: int | None) -> tuple[list[dict], str | None]:
 # Checking ----------------------------------------------------------------------
 
 _NAME = re.compile(r"\{\{\s*([a-z0-9_]+)\s*\}\}")
-_NUMBER = re.compile(r"(?<![\w.,])[-\u2212]?\d[\d\u00a0\u202f ,.]*\d|(?<![\w.,])\d")
+_NUMBER = re.compile(r"(?<![\w.,])[-\u2212]?(?:\d{1,3}(?:[\u00a0\u202f ]\d{3}(?!\d))+(?:[.,]\d+)?|\d+(?:[.,]\d+)*)")
 _SCALE = re.compile(r"^\s*(%|percent|процент|на сто|trillion|трлн|трилион|billion|bn|млрд|милиард|million|млн|милион)", re.I)
 _SCALES = {"trillion": 1e12, "трлн": 1e12, "трилион": 1e12, "billion": 1e9, "bn": 1e9, "млрд": 1e9,
            "милиард": 1e9, "million": 1e6, "млн": 1e6, "милион": 1e6}

@@ -1,0 +1,9 @@
+line-length = 125
+include = ["stocker/**/*.py", "tests/**/*.py", "tools/build_companies.py", "tools/past_test.py", "Stocker.pyw", "first_start.py"]
+
+[lint]
+select = ["E", "F", "I", "B", "S110", "S112"]
+ignore = ["B905"]
+
+[lint.per-file-ignores]
+"tests/*" = ["E501"]

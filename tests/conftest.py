@@ -81,3 +81,81 @@ def prices(symbol: str = "TEST", start: date = date(2015, 1, 1), end: date = dat
         day += timedelta(days=1)
     return History(symbol, currency, days, close, list(close), list(dividends), list(splits), close[-1], None, symbol,
                    "Test", "EQUITY")
+
+
+TODAY = date(2026, 6, 30)
+
+
+class World:
+    """Stand-ins for every source, each of which can be switched off."""
+
+    def __init__(self):
+        self.down: set[str] = set()
+        self.shares = {"GOOD": prices("GOOD", first=7), "BIG": prices("BIG", first=20), "SPY": prices("SPY", first=200),
+                       "EURUSD=X": prices("EURUSD=X", first=1.10, yearly=0.0),
+                       "USDEUR=X": prices("USDEUR=X", first=1 / 1.10, yearly=0.0)}
+        self.figures = {"GOOD": steady_firm(last=date(2026, 3, 31)), "BIG": steady_firm(last=date(2026, 3, 31))}
+        for symbol, data in self.figures.items():
+            data.symbol, data.name = symbol, f"{symbol} Company"
+
+    def reach(self, source: str) -> None:
+        from stocker.errors import SourceError
+        if source in self.down:
+            raise SourceError("source_unreachable", "switched off", source=source)
+
+    def history(self, symbol, fresh=False):
+        from stocker.errors import NotFound
+        self.reach("prices")
+        if symbol not in self.shares:
+            raise NotFound("no_prices", symbol, symbol=symbol)
+        return self.shares[symbol]
+
+    def quotes(self, symbols):
+        self.reach("quotes")
+        return {s: {"marketCap": self.shares[s].price * 100} for s in symbols if s in self.figures}
+
+    def financials(self, symbol, name, fresh=False):
+        from datetime import datetime, timezone
+
+        from stocker.errors import NotFound
+        self.reach("statements")
+        if symbol not in self.figures:
+            raise NotFound("no_statements", symbol, symbol=symbol)
+        return self.figures[symbol], datetime(2026, 6, 30, tzinfo=timezone.utc), False
+
+    def series(self, code, start=""):
+        self.reach("economy")
+        self.reach(code)
+        level = {"DGS10": 4.2, "BAA10Y": 1.8, "T10Y3M": 0.8, "UNRATE": 4.1, "ICSA": 220_000}.get(code, 100.0)
+        return [(date(y, m, 1), level) for y in range(2015, 2027) for m in range(1, 13) if date(y, m, 1) <= TODAY], False
+
+
+@pytest.fixture
+def world(monkeypatch, store):
+    from stocker import service as service_module
+    from stocker.sources import fred, yahoo
+    made = World()
+    monkeypatch.setattr(yahoo, "history", made.history)
+    monkeypatch.setattr(yahoo, "quotes", made.quotes)
+    monkeypatch.setattr(yahoo, "next_report", lambda symbol: date(2026, 7, 28))
+    monkeypatch.setattr(yahoo, "news", lambda symbol: made.reach("news") or [])
+    monkeypatch.setattr(yahoo, "search", lambda words: made.reach("search") or [{"symbol": "GOOD", "name": "Good", "exchange": "X"}])
+    monkeypatch.setattr(fred, "series", made.series)
+    monkeypatch.setattr(service_module.Service, "today", lambda self: TODAY)
+    made.service = service_module.Service(store)
+    made.service.financials = made.financials
+    made.store = store
+    return made
+
+
+@pytest.fixture
+def web(world, store):
+    """A browser window that holds the key."""
+    from stocker import server
+    app = server.create(store, service=world.service, key="k" * 20)
+    window = app.test_client()
+    assert window.get("/?key=" + "k" * 20).status_code == 302
+    window.app = app
+    window.send = lambda path, body=None, method="POST": getattr(window, method.lower())(
+        path, json=body, headers={"X-Stocker": "1"})
+    return window

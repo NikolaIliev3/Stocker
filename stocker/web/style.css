@@ -188,7 +188,7 @@ dialog .buttons{margin-top:16px}dialog .fine{margin-top:12px}
 .found li{padding:8px 12px;cursor:pointer}.found small{float:right}.found li:hover,.found li[aria-selected=true]{background:var(--track)}.found .none{cursor:default;color:var(--soft)}
 section.settings{max-width:640px;border-top:1px solid var(--line);padding-top:20px}
 .settings p{margin:8px 0}.settings ol{padding-left:20px}.settings form{margin-bottom:12px}.settings .buttons{margin-top:12px}
-.alerts{list-style:none;padding:0;max-width:760px}.alerts li{padding:12px 0;border-bottom:1px solid var(--line)}.alerts small{display:block}.alerts .new{font-weight:600}
+ul.alerts{list-style:none;padding:0;max-width:760px}ul.alerts li{padding:12px 0;border-bottom:1px solid var(--line)}ul.alerts small{display:block}ul.alerts .new{font-weight:600}
 #notes{position:fixed;right:26px;bottom:22px;display:grid;gap:8px;max-width:420px;z-index:9}
 .note{background:var(--ink);color:var(--ground);padding:11px 16px;border-radius:4px}
 .note.bad{background:var(--brick);color:var(--sheet)}

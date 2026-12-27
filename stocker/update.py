@@ -70,7 +70,11 @@ def look() -> dict:
 
 
 def _unpack(raw: bytes, target: Path) -> None:
-    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+    try:
+        opened = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile as error:
+        raise SourceError("update_damaged", str(error), source="GitHub") from error
+    with opened as archive:
         for item in archive.infolist():
             path = PurePosixPath(item.filename)
             if path.is_absolute() or ".." in path.parts or "\\" in item.filename or ":" in item.filename:

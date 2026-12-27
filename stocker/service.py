@@ -33,8 +33,10 @@ YEARLY_LINES = ("revenue", "operating_income", "net_income", "operating_cash_flo
 
 def clean_symbol(text: str) -> str:
     symbol = str(text or "").strip().upper().replace(" ", "")
-    if not symbol or len(symbol) > 15 or not all(c.isalnum() or c in ".-^=" for c in symbol):
-        raise BadInput("bad_symbol", str(text)[:40], symbol=str(text)[:15])
+    if not symbol:
+        raise BadInput("no_symbol", field="symbol")
+    if len(symbol) > 15 or not all(c.isalnum() or c in ".-^=" for c in symbol):
+        raise BadInput("bad_symbol", str(text)[:40], symbol=str(text)[:15], field="symbol")
     # US share classes are written BRK.B in papers and BRK-B at the sources.
     head, dot, tail = symbol.rpartition(".")
     return f"{head}-{tail}" if dot and head.isalpha() and tail in ("A", "B") else symbol
@@ -524,7 +526,7 @@ class Service:
         shown.sort(key=lambda r: (order[r["verdict"]], -strength(r)))
         return {"looked_at": len(self.rows), "passed": len(first), "priced": len(cheap),
                 "failed": [r["symbol"] for r in reports if "error" in r], "companies": shown[:wanted],
-                "table_made": _iso(self.rows_made), "made": now()}
+                "table_made": _iso(self.rows_made), "made": now(), "past": _past_test()}
 
     # Economy, record, alerts ------------------------------------------------
 
