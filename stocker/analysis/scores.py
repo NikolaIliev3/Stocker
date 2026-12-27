@@ -45,6 +45,7 @@ MARKS: dict[str, list[tuple[float, float]]] = {
     "debt_to_assets": [(0, 100), (.3, 74), (.45, 48), (.6, 18), (.8, 0)],
     "ffo_margin": [(0, 0), (.2, 22), (.35, 50), (.5, 74), (.7, 96)],
     "deposit_share": [(.2, 10), (.5, 42), (.75, 70), (.92, 92)],
+    "cash_per_ffo": [(.4, 0), (.7, 35), (.9, 65), (1, 80), (1.2, 100)],
     "payout": [(.3, 90), (.6, 78), (.8, 55), (1, 18), (1.3, 0)],
 }
 LOWER_IS_BETTER = {name for name, marks in MARKS.items() if marks[0][1] > marks[-1][1]}
@@ -57,7 +58,7 @@ def parts(group: str) -> dict[str, list[str]]:
                 GROWTH: ["book_growth", "profit_growth", "share_growth"]}
     if group == PROPERTY:
         return {BUSINESS: ["ffo_to_assets", "ffo_margin"],
-                DEBTS: ["debt_to_assets", "interest_cover"], CASH: ["payout"],
+                DEBTS: ["debt_to_assets", "interest_cover"], CASH: ["cash_per_ffo", "payout"],
                 GROWTH: ["sales_growth", "share_growth"]}
     return {BUSINESS: ["return_on_capital", "return_on_equity", "gross_profitability", "operating_margin",
                        "margin_steadiness"],

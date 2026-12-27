@@ -39,7 +39,8 @@ export function t(key, params = {}) {
     text = state.words[`${key}.${form}`] ?? state.words[`${key}.other`] ?? text;
   }
   if (text === undefined) { console.error('missing words: ' + key); return key; }
-  return text.replace(/\{(\w+)\}/g, (whole, name) => name in params ? params[name] : whole);
+  // Bulgarian dates end in "г.", which must not meet a second full stop.
+  return text.replace(/\{(\w+)\}/g, (whole, name) => name in params ? params[name] : whole).replace(/г\.\./g, 'г.');
 }
 
 export const lang = () => state.settings.language || 'en';
@@ -96,7 +97,9 @@ const PERCENT = new Set(['return_on_capital', 'return_on_equity', 'gross_profita
 export function measure(name, value) {
   if (value === null || value === undefined) return t('unknown');
   if (name === 'interest_cover' && value >= 50) return t('measure.no_interest');
-  return PERCENT.has(name) ? percent(value) : number(value, 2);
+  if (!PERCENT.has(name)) return number(value, name === 'interest_cover' ? 1 : 2);
+  // Same number of decimals everywhere, so that columns of figures line up.
+  return new Intl.NumberFormat(place(), { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value);
 }
 
 // Elements ---------------------------------------------------------------------

@@ -34,7 +34,8 @@ def is_stale(data: Financials, today: date) -> bool:
     return (today - data.latest.end).days > limit
 
 
-def warnings(data: Financials, group: str, measures: dict[str, float], value: Value | None) -> list[Warning_]:
+def warnings(data: Financials, group: str, measures: dict[str, float], value: Value | None,
+             market_value: float | None = None) -> list[Warning_]:
     found: list[Warning_] = []
 
     def add(code: str, severe: bool, **params: float) -> None:
@@ -89,6 +90,8 @@ def warnings(data: Financials, group: str, measures: dict[str, float], value: Va
             usual = sum(margins) / len(margins)
             if usual > 0.02 and now < 0.7 * usual:
                 add("margin_falling", False, now=now, usual=usual)
+            elif now > 1.5 * max(margins) and now > max(margins) + 0.05:
+                add("margin_jump", False, now=now, usual=usual)
         free = free_cash_flow(latest)
         if free is not None and free < 0 and (income or 0) > 0:
             add("no_free_cash", False, amount=free)
@@ -98,6 +101,9 @@ def warnings(data: Financials, group: str, measures: dict[str, float], value: Va
         middles = [v.middle for v in value.views]
         if min(middles) > 0 and max(middles) / min(middles) > 2.5:
             add("views_disagree", False, low=min(middles), high=max(middles))
+    if value and market_value and market_value < 0.5 * value.middle:
+        # So large a gap is more often something the figures miss than a gift.
+        add("far_below", False, share=market_value / value.middle)
     return sorted(found, key=lambda w: not w.severe)
 
 

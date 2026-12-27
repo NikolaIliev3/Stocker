@@ -24,6 +24,7 @@ from .measures import (
     net_debt,
     owners_interest,
     ratio,
+    share_growth,
     split_shares,
     tax_rate,
 )
@@ -162,17 +163,23 @@ def _margins(data: Financials) -> tuple[float, float, float] | None:
     now = ratio(data.line("operating_income"), data.line("revenue"))
     if now is None or not past:
         return None
+    # One extraordinary quarter must not pass for a new normal: a margin counts
+    # only as far as a full year has already come close to it.
+    now = min(now, max(past) + 0.1 * abs(max(past)))
     low, usual, high = quartiles(past)
     middle = (now + usual) / 2
     return min(middle * 0.95, (low + middle) / 2), middle, max(middle * 1.05, (high + middle) / 2)
 
 
-def expected_growth(data: Financials, industry: float | None) -> float | None:
+def expected_growth(data: Financials, industry: float | None, splits=None) -> float | None:
     """Sales growth to start from: the company's own record pulled towards its
     industry, because unusual growth rarely lasts."""
     own = growth(data, "revenue")
     if own is None:
         return None
+    # Sales bought by handing out new shares do not make each share richer. Up to
+    # 3% a year is ordinary pay in shares, which profits already count as a cost.
+    bought = max(0.0, (share_growth(data, splits) or 0.0) - 0.03)
     last = None
     if data.latest and len(data.years) > 1:
         before = data.years[-1] if data.latest is not data.years[-1] else data.years[-2]
@@ -180,7 +187,7 @@ def expected_growth(data: Financials, industry: float | None) -> float | None:
         change = ratio(data.latest.get("revenue"), before.get("revenue"))
         if change and gap >= 0.7:
             last = change ** (1 / gap) - 1
-    record = own if last is None else (2 * own + last) / 3
+    record = (own if last is None else (2 * own + last) / 3) - bought
     pull = industry if industry is not None else 0.04
     # Sales that swing from year to year, as with oil or chips, say less about
     # the years ahead, so their record counts for less.
@@ -327,7 +334,7 @@ def estimate(data: Financials, market_value: float, price: float, prices: Histor
         rate, first = own, property_view(data, own)
     else:
         rate = blended_rate(data, market_value, rates, risk)
-        start = expected_growth(data, industry_growth)
+        start = expected_growth(data, industry_growth, prices.split_factor)
         first = cash_flow_view(data, rate, rates, start)
     earnings = _normal_earnings(data)
     views = [v for v in (first, _multiple_view("history", earnings, past_multiples(data, prices, market_value, price),

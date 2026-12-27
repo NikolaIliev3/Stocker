@@ -11,7 +11,7 @@ import html
 import logging
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from ..errors import NotFound, SourceError
@@ -86,7 +86,9 @@ TAGS: dict[str, list[list[str]]] = {
         ["DepreciationAndAmortization"], ["Depreciation"],
     ],
     "stock_pay": [["ShareBasedCompensation"], ["AllocatedShareBasedCompensationExpense"]],
-    "dividends": [["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"]],
+    "dividends": [["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"], ["PaymentsOfOrdinaryDividends"],
+                  ["DividendsCash"], ["DividendsCommonStockCash"], ["DividendsCommonStock"],
+                  ["PaymentsOfCapitalDistribution"]],
     "buybacks": [["PaymentsForRepurchaseOfCommonStock"]],
     "property_sale_gains": [
         ["GainLossOnSaleOfProperties"], ["GainsLossesOnSalesOfInvestmentRealEstate"],
@@ -131,6 +133,8 @@ BALANCE_LINES = {
     "short_investments", "long_investments", "long_debt", "short_debt", "receivables", "inventory", "goodwill",
     "intangibles", "deposits",
 }
+# Money paid out. Some reports give it with a minus by mistake.
+PAYMENTS = {"dividends", "capex", "buybacks"}
 # These two are separate borrowings, so they are added, not replaced.
 SHORT_DEBT_PARTS = ("ShortTermBorrowings", "CommercialPaper")
 REPORT_FORMS = ("10-K", "10-Q", "20-F", "40-F", "8-K", "6-K")
@@ -188,6 +192,8 @@ class Ledger:
                     facts = [f for f in facts if f.start is None]
                 else:
                     facts = [f for f in facts if f.start is not None]
+                if line in PAYMENTS:
+                    facts = [replace(f, value=abs(f.value)) for f in facts]
                 found.append(facts)
             (self.balances if line in BALANCE_LINES else self.flows)[line] = found
         self.per_share = [f for tag in ("EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted")

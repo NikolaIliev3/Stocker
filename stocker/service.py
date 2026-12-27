@@ -18,7 +18,7 @@ from .analysis import economy as economics
 from .analysis import peers as peer_table
 from .analysis.company import Analysis, analyse
 from .analysis.kinds import BANK, INSURER, PROPERTY, UNPROFITABLE, YAHOO_INDUSTRIES, kind
-from .analysis.scores import QUESTIONS
+from .analysis.scores import PRICE, QUESTIONS
 from .errors import BadInput, NotFound, SourceError, StockerError
 from .financials import Financials, tidy_name, total_debt
 from .sources import sec, yahoo
@@ -512,7 +512,12 @@ class Service:
         reports = self.many([row.symbol for _, row in cheap[:wanted * 2]])
         order = {"attractive": 0, "fair": 1}
         shown = [r for r in reports if r.get("verdict") in order and r["range"] and r["price"] <= r["range"]["middle"]]
-        shown.sort(key=lambda r: (order[r["verdict"]], r["price"] / r["range"]["middle"]))
+
+        def strength(report: dict) -> float:
+            """Best business first. The widest gap to the estimate is often a figure that misleads."""
+            marks = [v for q, v in report["scores"].items() if q != PRICE and v is not None]
+            return sum(marks) / len(marks) if marks else 0.0
+        shown.sort(key=lambda r: (order[r["verdict"]], -strength(r)))
         return {"looked_at": len(self.rows), "passed": len(first), "priced": len(cheap),
                 "failed": [r["symbol"] for r in reports if "error" in r], "companies": shown[:wanted],
                 "table_made": _iso(self.rows_made), "made": now()}

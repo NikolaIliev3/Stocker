@@ -36,6 +36,7 @@ export function ruler(range, now, currency) {
       box.append(s('text', { x: fixed, y, class: className }, text));
       return [fixed, fixed + size];
     };
+    const leads = [];
     if (range) {
       const a = x(range.low), b = x(range.high);
       box.append(s('rect', { x: a, y: top, width: b - a, height: base - top, class: 'band' }));
@@ -64,6 +65,7 @@ export function ruler(range, now, currency) {
           box.append(s('text', { x: left, y: 166 }, text));
           box.append(s('line', { x1: at, x2: at, y1: base, y2: base + 38, class: 'lead' }));
           last = left + size;
+          leads.push(at);
         }
       }
     }
@@ -71,7 +73,7 @@ export function ruler(range, now, currency) {
     for (const v of values) {
       box.append(s('line', { x1: x(v), x2: x(v), y1: base, y2: base + 12, class: 'axis' }));
       const text = money(v, currency, step < 1 ? 2 : 0), size = wide(text, '500 15px "Sofia Sans Condensed"');
-      if (x(v) - size / 2 >= 0 && x(v) + size / 2 <= width) box.append(s('text', { x: x(v) - size / 2, y: base + 30, class: 'tick' }, text));
+      if (leads.every((at) => Math.abs(at - x(v)) > size / 2 + 4) && x(v) - size / 2 >= 0 && x(v) + size / 2 <= width) box.append(s('text', { x: x(v) - size / 2, y: base + 30, class: 'tick' }, text));
     }
     for (let v = values[0] - step; v < to; v += step / 4) if (v > from) box.append(s('line', { x1: x(v), x2: x(v), y1: base, y2: base + 6, class: 'axis thin' }));
     box.append(s('rect', { x: x(now) - 2, y: 30, width: 4, height: base - 25, class: 'now' }));
@@ -117,7 +119,8 @@ export function line(rows, show, label, options = {}) {
     const times = rows.map(([d]) => new Date(d).getTime()), values = rows.map(([, v]) => v);
     let low = Math.min(...values, ...(options.include || [])), high = Math.max(...values, ...(options.include || []));
     if (high === low) { high += 1; low -= 1; }
-    const { values: marks } = ticks(low, high, 3);
+    let { values: marks } = ticks(low, high, 3);
+    if (marks.length < 2) marks = ticks(low, high, 5).values;
     const gutter = Math.max(...marks.map((v) => wide((options.axis || show)(v), '500 14px "Sofia Sans Condensed"'))) + 12;
     const x = (time) => (time - times[0]) / (times.at(-1) - times[0]) * (width - gutter - 8) + 4;
     const y = (v) => height - 28 - (v - low) / (high - low) * (height - 44);
@@ -156,8 +159,10 @@ export function pairs(rows, names, show, label) {
   const inner = drawn('', label, (width) => {
     const height = 210, values = rows.flatMap((r) => [r.a, r.b]).filter((v) => v !== null);
     const high = Math.max(0, ...values), low = Math.min(0, ...values), y = (v) => 24 + (high - v) / (high - low || 1) * (height - 60);
-    const slot = width / rows.length, bar = Math.min(22, slot / 2 - 6);
+    const marks = ticks(low, high, 3).values.filter((v) => v !== 0), gutter = Math.max(0, ...marks.map((v) => wide(show(v), '500 15px "Sofia Sans Condensed"'))) + 14;
+    const slot = (width - gutter) / rows.length, bar = Math.min(22, slot / 2 - 6);
     const box = s('svg', { width, height, viewBox: `0 0 ${width} ${height}` });
+    for (const v of marks) box.append(s('line', { x1: 0, x2: width - gutter, y1: y(v), y2: y(v), class: 'grid' }), s('text', { x: width - gutter + 8, y: y(v) + 5, class: 'tick' }, show(v)));
     const column = (v, x, className) => {
       if (v === null) return null;
       const top = Math.min(y(v), y(0)), tall = Math.abs(y(v) - y(0)), r = Math.min(4, tall, bar / 2);
@@ -171,7 +176,7 @@ export function pairs(rows, names, show, label) {
       group.addEventListener('pointerleave', () => reading.hide());
       box.append(group);
     });
-    box.append(s('line', { x1: 0, x2: width, y1: y(0), y2: y(0), class: 'axis' }));
+    box.append(s('line', { x1: 0, x2: width - gutter, y1: y(0), y2: y(0), class: 'axis' }));
     return box;
   });
   outer.append(h('div', { class: 'legend' }, h('span', { class: 'one' }, names[0]), h('span', { class: 'two' }, names[1])), inner);

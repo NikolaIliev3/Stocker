@@ -190,10 +190,12 @@ def split_shares(period: Period, splits=None) -> float | None:
 
 def share_growth(data: Financials, splits=None, years: int = 3) -> float | None:
     """Yearly change in the number of shares. Positive means owners are diluted."""
-    rows = [split_shares(p, splits) for p in data.years[-(years + 1):]]
+    periods = data.years[-(years + 1):]
+    rows = [split_shares(p, splits) for p in periods]
     if len(rows) < 3 or not all(rows):
         return None
-    return (rows[-1] / rows[0]) ** (1 / (len(rows) - 1)) - 1
+    passed = (periods[-1].end - periods[0].end).days / 365.25  # A year can be missing in between.
+    return (rows[-1] / rows[0]) ** (1 / passed) - 1
 
 
 def margin_steadiness(data: Financials) -> float | None:
@@ -203,13 +205,19 @@ def margin_steadiness(data: Financials) -> float | None:
     return pstdev(margins) if len(margins) >= 4 else None
 
 
-def funds_from_operations(period: Period) -> float | None:
-    """Property trusts: profit before the paper cost of buildings ageing or being
-    written down, and without gains from selling them."""
+def _reported_funds(period: Period) -> float | None:
     income, wear = period.get("net_income"), period.get("depreciation")
     if income is None or wear is None:
         return None
     return income + wear + (period.get("property_impairment") or 0.0) - (period.get("property_sale_gains") or 0.0)
+
+
+def funds_from_operations(period: Period) -> float | None:
+    """Property trusts: profit before the paper cost of buildings ageing or being
+    written down, and without gains from selling them. Other gains hide in
+    there too, so the cash that came in sets the upper limit."""
+    funds, cash = _reported_funds(period), period.get("operating_cash_flow")
+    return funds if funds is None or cash is None else min(funds, max(0.0, 1.1 * cash))
 
 
 def runway_years(data: Financials) -> float | None:
@@ -256,6 +264,7 @@ def all_measures(data: Financials, splits=None) -> dict[str, float]:
             found["ffo_to_assets"] = ratio(ffo, data.average("assets"))
             found["ffo_margin"] = ratio(ffo, latest.get("revenue"))
             found["payout"] = ratio(latest.get("dividends"), ffo)
+            found["cash_per_ffo"] = ratio(latest.get("operating_cash_flow"), _reported_funds(latest))
             found.pop("cash_per_profit"), found.pop("accruals")
         else:
             gross = latest.get("gross_profit")

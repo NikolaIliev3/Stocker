@@ -17,7 +17,7 @@ export function headline(c) {
 const lead = {
   business: (c) => ({ bank: 'return_on_equity', insurer: 'return_on_equity', property: 'ffo_to_assets' }[c.kind] || 'return_on_capital'),
   debts: (c) => ({ bank: 'equity_to_assets', insurer: 'equity_to_assets' }[c.kind] || 'interest_cover'),
-  cash: (c) => c.kind === 'property' ? 'payout' : 'cash_per_profit',
+  cash: (c) => c.kind === 'property' ? 'cash_per_ffo' : 'cash_per_profit',
   growth: (c) => ['bank', 'insurer'].includes(c.kind) ? 'book_growth' : 'sales_growth',
 };
 
@@ -34,8 +34,9 @@ function sentence(c, answer) {
   let key = `say.${name}`, value = measure(name, part.value);
   if (name === 'interest_cover') { if (part.value >= 50) key += '.none'; else value = number(part.value, 1); }
   if (/_growth$/.test(name)) { if (part.value < 0) { key += '.down'; value = percent(-part.value); } }
-  if (name === 'cash_per_profit') value = money(part.value, c.statement_currency);
-  const typical = part.typical !== null && name !== 'cash_per_profit' && !(name === 'interest_cover' && part.typical >= 50) ? ' ' + t('say.typical', { value: name === 'interest_cover' ? number(part.typical, 1) : measure(name, part.typical) }) : '';
+  const inCash = name.startsWith('cash_per_');
+  if (inCash) value = money(part.value, c.statement_currency);
+  const typical = part.typical !== null && !inCash && !(name === 'interest_cover' && part.typical >= 50) ? ' ' + t('say.typical', { value: name === 'interest_cover' ? number(part.typical, 1) : measure(name, part.typical) }) : '';
   return t(key, { value, one: money(1, c.statement_currency, 0) }) + typical;
 }
 

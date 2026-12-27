@@ -70,7 +70,7 @@ def analyse(data: Financials, prices: History, market: History, rates: Rates, ma
     growths = [p.measures["sales_growth"] for p in peers if "sales_growth" in p.measures]
     value = estimate(data, market_value, price, prices, market, rates, multiples,
                      median(growths) if len(growths) >= 5 else None)
-    found = rules.warnings(data, group, measures, value)
+    found = rules.warnings(data, group, measures, value, market_value)
     verdict = rules.rate(data, group, answers, value, market_value, found, day)
     answers[PRICE] = Answer(PRICE, rules.price_score(value, market_value), [])
     return Analysis(data, group, sector(data.sic), day, price, market_value,
