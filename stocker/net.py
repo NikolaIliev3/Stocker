@@ -27,6 +27,7 @@ from .errors import NotFound, SourceError
 log = logging.getLogger(__name__)
 
 TIMEOUT = (10, 60)
+REST = 20  # Seconds without new requests to a source that does not answer.
 
 
 class _SystemTrust(HTTPAdapter):
@@ -77,6 +78,7 @@ class Source:
         self._gap = 1.0 / per_second
         self._next = 0.0
         self._lock = threading.Lock()
+        self._down_until = 0.0
 
     def _wait_turn(self) -> None:
         with self._lock:
@@ -88,27 +90,33 @@ class Source:
 
     def fetch(self, url: str, params: dict | None = None, tries: int = 3) -> bytes:
         """Download, or raise SourceError / NotFound. Never returns a guess."""
-        problem = ""
+        problem, away = "", False
         for attempt in range(tries):
+            if time.monotonic() < self._down_until:
+                # Another request has just found that nobody answers. A page needs up to
+                # 60 of them, and waiting for each in turn would take minutes.
+                raise SourceError("source_unreachable", problem or "no answer a moment ago", source=self.name)
             self._wait_turn()
             try:
                 response = self.session.get(url, params=params, timeout=TIMEOUT)
             except requests.exceptions.SSLError as error:
                 raise SourceError("source_insecure", str(error), source=self.name) from error
             except requests.RequestException as error:
-                problem = f"{type(error).__name__}: {error}"
+                problem, away = f"{type(error).__name__}: {error}", True
             else:
                 if response.status_code == 200:
                     return response.content
                 if response.status_code == 404:
                     raise NotFound("source_no_record", url, source=self.name)
-                problem = f"HTTP {response.status_code} from {url}"
+                problem, away = f"HTTP {response.status_code} from {url}", response.status_code == 429
                 if response.status_code == 403 or (
                     400 <= response.status_code < 500 and response.status_code != 429
                 ):
                     break
             if attempt + 1 < tries:
                 time.sleep(1.5 * 2**attempt)
+        if away:
+            self._down_until = time.monotonic() + REST
         log.warning("%s failed: %s", self.name, problem)
         raise SourceError("source_unreachable", problem, source=self.name)
 

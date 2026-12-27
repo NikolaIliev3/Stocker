@@ -135,6 +135,11 @@ def rate(folder: Path) -> None:
     report(judged)
 
 
+# The first run, before 60 companies were compared with a second source and the
+# reading mistakes found that way were corrected. The rating rules are the same.
+FIRST_LEAD = -0.014538
+
+
 def report(judged: list[tuple]) -> None:
     summary = record.summarise([(verdict, outcomes) for _, _, verdict, _, outcomes in judged])
     # One date with many attractive companies must not outweigh the others, so
@@ -152,6 +157,7 @@ def report(judged: list[tuple]) -> None:
     fell = {verdict: sum(x < -0.3 for x in v) / len(v) for verdict, v in yearly.items()}
     out = {"from": min(leads).isoformat(), "to": (max(leads) + timedelta(days=365)).isoformat(), "dates": len(leads),
            "companies": len({s for _, s, *_ in judged}), "cost": COST, "beats": lead > 0, "lead": lead,
+           "first_lead": FIRST_LEAD,
            "ahead_dates": sum(x > 0 for x in leads.values()), "summary": summary,
            "fell": fell}
     (paths.BUNDLED / "past_test.json").write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")

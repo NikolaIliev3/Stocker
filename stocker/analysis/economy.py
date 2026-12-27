@@ -5,6 +5,7 @@ It never changes a company's rating.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -129,13 +130,17 @@ def read(raw: dict[str, list[tuple[date, float]]], missing: list[str] = (), stal
 
 
 def load() -> tuple[Economy, Rates]:
-    raw, missing, stale = {}, [], False
-    for name, code in SERIES.items():
+    def one(code: str):
         try:
-            raw[name], old = fred.series(code)
-            stale = stale or old
+            return fred.series(code)
         except SourceError:
-            missing.append(name)
+            return None
+
+    with ThreadPoolExecutor(5) as pool:  # One after another they take 20 seconds.
+        found = dict(zip(SERIES, pool.map(one, SERIES.values()), strict=True))
+    raw = {name: got[0] for name, got in found.items() if got}
+    missing = [name for name, got in found.items() if not got]
+    stale = any(got[1] for got in found.values() if got)
     if "ten_year" not in raw or "credit_spread" not in raw:
         # Without them no return can be asked for, so no value range either.
         raise SourceError("rates_missing", "DGS10 or BAA10Y", source="FRED")

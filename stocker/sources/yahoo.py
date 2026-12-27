@@ -194,7 +194,8 @@ def summary(symbol: str, modules: str) -> dict:
     for renew in (False, True):
         try:
             crumb = _secret(renew)
-        except SourceError:
+        except SourceError as error:
+            log.warning("Yahoo gave no code: %s", error.detail)
             crumb = ""  # The request will fail too, but a saved copy may exist.
         try:
             reply = source().get(f"{HOST}/v10/finance/quoteSummary/{symbol}",

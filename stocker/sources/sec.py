@@ -61,6 +61,7 @@ TAGS: dict[str, list[list[str]]] = {
     "cost_of_revenue": [["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold"]],
     "gross_profit": [["GrossProfit"]],
     "operating_income": [["OperatingIncomeLoss"]],
+    "all_costs": [["CostsAndExpenses"]],
     "pretax_income": [
         ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"],
         ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
@@ -141,7 +142,7 @@ BALANCE_LINES = {
     "intangibles", "deposits", "preferred_stock",
 }
 # Helpers for the lines above, taken out again once they are used.
-HELPERS = ("common_income", "software", "other_bank_income")
+HELPERS = ("common_income", "software", "other_bank_income", "all_costs")
 # Money paid out and shares counted. Some reports give them with a minus by mistake.
 NEVER_NEGATIVE = {"interest_expense", "dividends", "capex", "buybacks", "diluted_shares", "software"}
 # These two are separate borrowings, so they are added, not replaced.
@@ -326,8 +327,18 @@ def _fill_gaps(period: Period, sic: int | None) -> None:
     if "gross_profit" not in lines and {"revenue", "cost_of_revenue"} <= lines.keys() and _one_cost_line(sic):
         lines["gross_profit"] = lines["revenue"] - lines["cost_of_revenue"]
         origins["gross_profit"] = Origin("Revenue - CostOfRevenue", filed=period.filed)
-    if "operating_income" not in lines and "pretax_income" in lines:
-        lines["operating_income"] = lines["pretax_income"] + max(0.0, lines.get("interest_expense", 0.0))
+    if "pretax_income" not in lines:
+        return
+    before_interest = lines["pretax_income"] + max(0.0, lines.get("interest_expense", 0.0))
+    operating = lines.get("operating_income")
+    if operating is not None and {"revenue", "all_costs"} <= lines.keys():
+        # When the costs run straight down to pretax profit, the company shows no operating profit, and one that is
+        # far off is the total of its divisions before head office costs. DXC and LTC Properties report it that way.
+        straight = abs(lines["revenue"] - lines["all_costs"] - lines["pretax_income"]) <= 0.002 * abs(lines["revenue"])
+        if straight and operating - before_interest > 0.1 * abs(operating):
+            operating = None
+    if operating is None:
+        lines["operating_income"] = before_interest
         origins["operating_income"] = Origin("PretaxIncome + InterestExpense", filed=period.filed)
 
 
@@ -357,7 +368,7 @@ def _annual(ledger: Ledger, end: date, sic: int | None) -> Period | None:
         if hits:
             each = max(hits, key=lambda f: f.filed)
             if abs(each.value) >= 0.2 and each.value * lines["net_income"] > 0:
-                lines["diluted_shares"] = lines["net_income"] / each.value
+                lines["diluted_shares"] = lines.get("common_income", lines["net_income"]) / each.value
                 origins["diluted_shares"] = Origin("NetIncomeLoss / " + each.tag, each.form, each.accession, each.filed)
     period = Period(end, max(filed), lines, origins)
     _add_balances(ledger, period)

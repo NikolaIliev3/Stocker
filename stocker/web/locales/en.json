@@ -625,5 +625,6 @@
  "past.avoid": "The average for Avoid comes from a few shares that rose a great deal. The typical one did worse, and {avoid} of them lost over 30% in a year, against {attractive} of those rated Attractive. In this test the ratings helped to avoid large losses, not to find winners.",
  "past.weights": "The first sentence gives every date the same weight. The table counts every rating once.",
  "ideas.past": "In a test on past dates, companies like these did {lead} a year worse than an S&P 500 fund on average. Use the list as a starting point for your own reading, not as a list to buy.",
- "error.no_symbol": "Choose a company first."
+ "error.no_symbol": "Choose a company first.",
+ "past.twice": "The test was run twice. After the first run the figures of 60 companies were compared with a second source, and mistakes in reading reports were corrected. The rules stayed the same. The first run gave {first} a year, this one {lead}."
 }

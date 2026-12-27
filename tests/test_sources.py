@@ -241,6 +241,26 @@ def test_refusal_is_not_retried(quick):
     assert caught.value.code == "source_unreachable" and web.session.calls == 1
 
 
+def test_source_that_does_not_answer_is_left_alone_for_a_while(quick, monkeypatch):
+    web = source(requests.ConnectionError("cut"))
+    for _ in range(5):
+        with pytest.raises(SourceError) as caught:
+            web.get("https://x/")
+        assert caught.value.code == "source_unreachable"
+    assert web.session.calls == 3  # One request with its retries, not five.
+    web.session.answers = [(200, b"[1]")]
+    later = net.time.monotonic() + net.REST + 1
+    monkeypatch.setattr(net.time, "monotonic", lambda: later)
+    assert web.get("https://x/").data == [1]
+
+
+def test_one_broken_page_does_not_stop_the_others(quick):
+    web = source((500, b""), (500, b""), (500, b""), (200, b"[1]"))
+    with pytest.raises(SourceError):
+        web.get("https://x/broken")
+    assert web.get("https://x/fine").data == [1]
+
+
 def test_bad_certificate_is_never_accepted(quick):
     web = source(requests.exceptions.SSLError("bad certificate"))
     with pytest.raises(SourceError) as caught:
@@ -419,3 +439,14 @@ def test_gross_profit_is_only_worked_out_where_costs_are_one_line():
 def test_interest_filed_with_a_minus():
     s, e, f = YEARS[1]
     assert last(two_years(InterestExpense=[flow(s, e, -7.0, f)])).get("interest_expense") == 7
+
+
+def test_total_of_divisions_is_not_operating_profit():
+    s, e, f = YEARS[1]  # DXC Technology.
+    pretax = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
+    tags = {"OperatingIncomeLoss": 60.0, pretax: 25.0, "InterestExpense": 5.0}
+    raw = two_years(**{t: [flow(s, e, v, f)] for t, v in tags.items()})
+    raw["facts"]["us-gaap"]["CostsAndExpenses"] = {"units": {"USD": [flow(s, e, 175.0, f)]}}
+    assert last(raw).get("operating_income") == 30
+    raw["facts"]["us-gaap"]["CostsAndExpenses"] = {"units": {"USD": [flow(s, e, 140.0, f)]}}
+    assert last(raw).get("operating_income") == 60
