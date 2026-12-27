@@ -13,10 +13,20 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from statistics import mean, median, pstdev
 
-from ..financials import Financials, total_debt
+from ..financials import Financials, liquid_funds, total_debt
 from ..sources.yahoo import History
-from .kinds import BANK, INSURER, PROPERTY, UNPROFITABLE, kind
-from .measures import funds_from_operations, growth, invested_capital, net_debt, ratio, split_shares, tax_rate
+from .kinds import BANK, INSURER, PROPERTY, UNPROFITABLE, has_lending_arm, kind
+from .measures import (
+    funds_from_operations,
+    growth,
+    interest_cover,
+    invested_capital,
+    net_debt,
+    owners_interest,
+    ratio,
+    split_shares,
+    tax_rate,
+)
 from .peers import ENOUGH, core_earnings
 
 EQUITY_PREMIUM = 0.045  # Extra yearly return owners ask for over government bonds.
@@ -137,6 +147,15 @@ def project(revenue: float, margin: float, tax: float, start_growth: float, rate
     return value + final / (rate - end_growth) / (1 + rate) ** YEARS
 
 
+def _owed(data: Financials) -> float | None:
+    """Debt less cash. A company that names no debt and pays next to no interest owes nothing worth counting."""
+    debt = net_debt(data.latest)
+    if debt is None and total_debt(data.latest) is None and (interest_cover(data) or 0) >= 50:
+        funds = liquid_funds(data.latest)
+        return None if funds is None else -funds
+    return debt
+
+
 def _margins(data: Financials) -> tuple[float, float, float] | None:
     past = [ratio(p.get("operating_income"), p.get("revenue")) for p in data.years[-5:]]
     past = [m for m in past if m is not None]
@@ -173,9 +192,9 @@ def expected_growth(data: Financials, industry: float | None) -> float | None:
 
 
 def cash_flow_view(data: Financials, rate: float, rates: Rates, start: float | None) -> View | None:
-    margins, debt = _margins(data), net_debt(data.latest)
+    margins, debt = _margins(data), _owed(data)
     revenue = data.line("revenue")
-    if margins is None or debt is None or start is None or not revenue or margins[1] <= 0:
+    if margins is None or debt is None or start is None or not revenue or margins[1] <= 0 or has_lending_arm(data):
         return None
     debt -= data.line("long_investments") or 0.0
     capital = invested_capital(data.latest)
@@ -194,9 +213,9 @@ def cash_flow_view(data: Financials, rate: float, rates: Rates, start: float | N
 
 def growth_in_price(data: Financials, market_value: float, rate: float, rates: Rates) -> float | None:
     """The sales growth that would make today's price exactly fair."""
-    margins, debt = _margins(data), net_debt(data.latest)
+    margins, debt = _margins(data), _owed(data)
     revenue = data.line("revenue")
-    if margins is None or debt is None or not revenue or margins[1] <= 0:
+    if margins is None or debt is None or not revenue or margins[1] <= 0 or has_lending_arm(data):
         return None
     debt -= data.line("long_investments") or 0.0
     tax = tax_rate(data.latest)
@@ -233,7 +252,7 @@ def _normal_earnings(data: Financials) -> float | None:
     margins, revenue = _margins(data), data.line("revenue")
     if margins is None or not revenue:
         return None
-    return (revenue * margins[1] - max(0.0, data.line("interest_expense") or 0.0)) * (1 - tax_rate(data.latest))
+    return (revenue * margins[1] - owners_interest(data)) * (1 - tax_rate(data.latest))
 
 
 def past_multiples(data: Financials, prices: History, market_value: float, price: float) -> list[float]:

@@ -9,7 +9,7 @@ from __future__ import annotations
 from statistics import mean, pstdev
 
 from ..financials import Financials, Period, liquid_funds, total_debt
-from .kinds import BANK, INSURER, PROPERTY, kind
+from .kinds import BANK, INSURER, PROPERTY, has_lending_arm, kind
 
 TAX_RATE = 0.21  # US federal rate, used when a company's own rate makes no sense.
 
@@ -70,9 +70,18 @@ def dupont(data: Financials) -> dict[str, float] | None:
             "return": income / equity}
 
 
+def owners_interest(data: Financials) -> float:
+    """Interest still to be taken from operating profit."""
+    interest = max(0.0, data.line("interest_expense") or 0.0)
+    income, before_tax = data.line("operating_income"), data.line("pretax_income")
+    if has_lending_arm(data) and income is not None and before_tax is not None:
+        return min(interest, max(0.0, income - before_tax))
+    return interest
+
+
 def interest_cover(data: Financials) -> float | None:
     interest, income = data.line("interest_expense"), data.line("operating_income")
-    if income is None:
+    if income is None or has_lending_arm(data):
         return None
     if interest is None or interest <= 0:
         # No interest line. Only call that safe when there is no debt either.
@@ -139,6 +148,10 @@ def _change(now: float | None, then: float | None) -> float | None:
     return None if now is None or not then else now / then - 1
 
 
+# Profit that starts next to nothing makes any later profit look like enormous growth.
+SMALL_BASE = 20
+
+
 def growth(data: Financials, line: str, years: int = 5, per_share: bool = False,
            splits=None) -> float | None:
     """Yearly growth between averaged end points, so one unusual year at
@@ -159,6 +172,8 @@ def growth(data: Financials, line: str, years: int = 5, per_share: bool = False,
     first, last = mean(v for _, v in rows[:width]), mean(v for _, v in rows[-width:])
     span = (rows[-1][0] - rows[0][0]).days / 365.25 - (width - 1)
     if first <= 0 or last <= 0 or span <= 0:
+        return None
+    if line != "revenue" and last > SMALL_BASE * first:
         return None
     return (last / first) ** (1 / span) - 1
 
@@ -189,11 +204,12 @@ def margin_steadiness(data: Financials) -> float | None:
 
 
 def funds_from_operations(period: Period) -> float | None:
-    """Property trusts: profit before the paper cost of buildings ageing."""
+    """Property trusts: profit before the paper cost of buildings ageing or being
+    written down, and without gains from selling them."""
     income, wear = period.get("net_income"), period.get("depreciation")
     if income is None or wear is None:
         return None
-    return income + wear - (period.get("property_sale_gains") or 0.0)
+    return income + wear + (period.get("property_impairment") or 0.0) - (period.get("property_sale_gains") or 0.0)
 
 
 def runway_years(data: Financials) -> float | None:
@@ -228,7 +244,7 @@ def all_measures(data: Financials, splits=None) -> dict[str, float]:
     else:
         found.update({
             "interest_cover": interest_cover(data),
-            "debt_to_equity": ratio(total_debt(latest), latest.get("equity")),
+            "debt_to_equity": None if has_lending_arm(data) else ratio(total_debt(latest), latest.get("equity")),
             "debt_to_assets": ratio(total_debt(latest), latest.get("assets")),
             "cash_per_profit": cash_per_profit(data),
             "accruals": accruals(data),

@@ -13,14 +13,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 
-from . import portfolio, record, risk
+from . import paths, portfolio, record, risk
 from .analysis import economy as economics
 from .analysis import peers as peer_table
 from .analysis.company import Analysis, analyse
-from .analysis.kinds import BANK, INSURER, PROPERTY, UNPROFITABLE, kind
+from .analysis.kinds import BANK, INSURER, PROPERTY, UNPROFITABLE, YAHOO_INDUSTRIES, kind
 from .analysis.scores import QUESTIONS
 from .errors import BadInput, NotFound, SourceError, StockerError
-from .financials import Financials, total_debt
+from .financials import Financials, tidy_name, total_debt
 from .sources import sec, yahoo
 from .store import Store, now
 
@@ -48,6 +48,7 @@ class Service:
         self._made: dict[str, tuple[float, Analysis, dict]] = {}
         self._economy: tuple[float, economics.Economy, object] | None = None
         self.rows, self.rows_made = peer_table.bundled()
+        self.directory = peer_table.directory()
         self.by_symbol = {r.symbol: r for r in self.rows}
         sec.set_contact(store.setting("sec_contact"))
 
@@ -73,6 +74,8 @@ class Service:
         row = self.by_symbol.get(symbol)
         if row:
             return row.cik, row.sic, row.name
+        if symbol in self.directory:
+            return self.directory[symbol]
         if "." in symbol:
             return None, None, ""
         try:
@@ -89,16 +92,42 @@ class Service:
         cik, sic, title = self._identify(symbol)
         if cik:
             try:
-                reply = sec.company_facts(cik, fresh)
+                reply, missing = sec.company_facts(cik, fresh)
                 data = sec.build(reply.data, symbol, self.today(), sic, title or name)
+                if (self.today() - data.latest.end).days > 200:
+                    data = self._with_newer_results(data)
+                if missing and missing.period > data.latest.end.isoformat() and (self.today() - missing.filed).days > 3:
+                    data.notes.append("newest_report_missing")
                 self._add_missing_debt(data)
                 return data, reply.fetched, reply.stale
             except NotFound:
                 pass  # Files without US-standard figures, as many foreign companies do.
         data = yahoo.statements(symbol, name)
-        data.sic = sic
+        data.name, data.sic = tidy_name(name or data.name), sic or YAHOO_INDUSTRIES.get(yahoo.industry(symbol) or "")
         data.notes.append("lower_quality")
         return data, datetime.now(timezone.utc), False
+
+    def _with_newer_results(self, data: Financials) -> Financials:
+        """The SEC's data service sometimes lacks a whole yearly report. Yahoo
+        then fills the end of the record, and the page says so."""
+        try:
+            other = yahoo.statements(data.symbol, data.name)
+        except StockerError as error:
+            log.info("No newer results for %s: %s", data.symbol, error)
+            return data
+        if (other.latest.end - data.latest.end).days < 30:
+            return data
+        if other.currency != data.currency:
+            # A foreign company whose US report repeats only a few figures in dollars.
+            other.name, other.sic, other.cik = data.name, data.sic, data.cik
+            other.notes.append("lower_quality")
+            return other
+        data.years += [p for p in other.years if (p.end - data.years[-1].end).days > 300]
+        data.latest, data.year_ago = other.latest, other.year_ago
+        if not data.shares_date or (data.latest.end - data.shares_date).days > 200:
+            data.shares, data.shares_date, data.shares_filed = other.shares, other.shares_date, other.shares_filed
+        data.notes.append("newest_from_yahoo")
+        return data
 
     def _add_missing_debt(self, data: Financials) -> None:
         if total_debt(data.latest) is not None or kind(data) in (BANK, INSURER):
@@ -199,6 +228,10 @@ class Service:
             "margin": result.value.margin if result.value else None,
             "growth_in_price": result.value.expected_growth if result.value else None,
             "growth_used": result.value.our_growth if result.value else None,
+            "multiple": result.market_value / result.row.earnings
+            if result.row and result.row.earnings and result.row.earnings > 0 else None,
+            "typical_multiple": next((v.facts["multiple"] for v in result.value.views if v.name == "industry"), None)
+            if result.value else None,
             "peers": [{"symbol": p.symbol, "name": p.name} for p in result.peers],
             "warnings": [{"code": w.code, "severe": w.severe, "params": w.params} for w in result.warnings],
             "exposed": extra["economy"].exposed(result.sector),
@@ -219,7 +252,7 @@ class Service:
         if len(prices.close) > 1 and prices.close[-2]:
             change = prices.price / prices.close[-2] - 1
         return {
-            "symbol": data.symbol, "name": data.name or prices.name, "exchange": prices.exchange,
+            "symbol": data.symbol, "name": tidy_name(prices.name) or data.name, "exchange": prices.exchange,
             "kind": result.kind, "sector": result.sector, "source": data.source, "currency": prices.currency,
             "statement_currency": data.currency, "price": result.price, "change": change,
             "price_time": prices.price_time.isoformat() if prices.price_time else None,
@@ -250,6 +283,17 @@ class Service:
         weeks = {d - timedelta(days=d.weekday()): [d.isoformat(), round(c, 4)]
                  for d, c in zip(prices.days, prices.close, strict=True) if d >= since}
         return list(weeks.values())
+
+    def cik(self, symbol: str) -> int | None:
+        return self._identify(symbol)[0]
+
+    def holding(self, symbol: str) -> dict | None:
+        """What the user owns of one company, for a question that needs it."""
+        position = self._book()[0].positions.get(symbol)
+        if not position or position.shares <= portfolio.TINY:
+            return None
+        return {"shares": round(position.shares, 4), "paid_dollars": round(position.cost, 2),
+                "first_bought": _iso(position.first), "dividends_dollars": round(position.dividends, 2)}
 
     # Watched companies ----------------------------------------------------
 
@@ -335,7 +379,8 @@ class Service:
                                                  limits["high"] if limits else None, weight or 0, bought,
                                                  report["scores"], len(book.held())))
             holdings.append({
-                "symbol": p.symbol, "name": report.get("name") or (histories[p.symbol].name if p.symbol in histories else ""),
+                "symbol": p.symbol,
+                "name": report.get("name") or (histories[p.symbol].name if p.symbol in histories else ""),
                 "shares": p.shares, "cost": p.cost, "value": value, "weight": weight, "dividends": p.dividends,
                 "realised": p.realised, "gain": value - p.cost if value is not None else None, "first": _iso(p.first),
                 "advice": advice, "report": report, "sector": report.get("sector", "other")})
@@ -500,7 +545,7 @@ class Service:
                           "outcomes": found})
         archive = self.store.rows("SELECT kind, symbol, day, body FROM archive ORDER BY day DESC LIMIT 500")
         return {"ratings": shown[::-1], "summary": record.summarise(results), "archive": archive,
-                "first": rows[0]["day"].isoformat() if rows else None}
+                "past": _past_test(), "first": rows[0]["day"].isoformat() if rows else None}
 
     def check_alerts(self) -> int:
         """Compare holdings and watched companies with what was last seen."""
@@ -532,6 +577,12 @@ class Service:
         self.store.set("last_periods", seen)
         self.store.set("alerts_checked", now())
         return added
+
+
+def _past_test() -> dict | None:
+    """Results of running the rules on past dates, made before release."""
+    path = paths.BUNDLED / "past_test.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
 def _json(value) -> str:

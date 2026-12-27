@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from ..errors import NotFound, SourceError
-from ..financials import Financials, Origin, Period
+from ..financials import Financials, Origin, Period, tidy_name
 from ..net import Reply, Source
 
 log = logging.getLogger(__name__)
@@ -92,6 +92,8 @@ TAGS: dict[str, list[list[str]]] = {
         ["GainLossOnSaleOfProperties"], ["GainsLossesOnSalesOfInvestmentRealEstate"],
         ["GainLossOnSaleOfPropertyPlantEquipment"],
     ],
+    "property_impairment": [["ImpairmentOfRealEstate"], ["AssetImpairmentCharges"],
+                            ["ImpairmentOfLongLivedAssetsHeldForUse"]],
     "net_interest_income": [["InterestIncomeExpenseNet"]],
     "loan_loss_provision": [["ProvisionForLoanLeaseAndOtherLosses"], ["ProvisionForLoanAndLeaseLosses"],
                             ["FinancingReceivableCreditLossExpenseReversal"]],
@@ -131,6 +133,7 @@ BALANCE_LINES = {
 }
 # These two are separate borrowings, so they are added, not replaced.
 SHORT_DEBT_PARTS = ("ShortTermBorrowings", "CommercialPaper")
+REPORT_FORMS = ("10-K", "10-Q", "20-F", "40-F", "8-K", "6-K")
 ANNUAL_FORMS = ("10-K", "10-KT", "20-F", "40-F")
 
 
@@ -157,7 +160,8 @@ def _facts_for(raw: dict, tag: str, unit: str, as_of: date) -> list[Fact]:
     newest: dict[tuple, Fact] = {}
     for row in rows:
         filed = date.fromisoformat(row["filed"])
-        if filed > as_of or row.get("val") is None:
+        # Proxy statements repeat profits too, sometimes in thousands by mistake.
+        if filed > as_of or row.get("val") is None or not row.get("form", "").startswith(REPORT_FORMS):
             continue
         start = date.fromisoformat(row["start"]) if row.get("start") else None
         end = date.fromisoformat(row["end"])
@@ -301,6 +305,21 @@ def _annual(ledger: Ledger, end: date) -> Period | None:
     return period
 
 
+def _same_part(ledger: Ledger, line: str, end: date, year_ago: date, elapsed: int,
+               tag: str) -> tuple[Fact | None, Fact | None]:
+    """This year so far and the same part of last year, both under one tag.
+    The tag of the full year comes first, so that like is taken from like."""
+    everything = [f for facts in ledger.flows[line] for f in facts if abs(f.days - elapsed) <= 12]
+    recent = [f for f in everything if abs((f.end - end).days) <= 6]
+    order = {t: i for i, t in enumerate(t for group in TAGS[line] for t in group)}
+    for now in sorted(recent, key=lambda f: (f.tag != tag, order[f.tag], -f.filed.toordinal())):
+        hits = [f for f in everything if f.tag == now.tag and abs((f.end - year_ago).days) <= 10
+                and abs(f.days - now.days) <= 10]
+        if hits:
+            return now, max(hits, key=lambda f: f.filed)
+    return None, None
+
+
 def _trailing(ledger: Ledger, year: Period) -> Period:
     """Last twelve months: full year + this year so far - same part of last year."""
     balance_date = ledger.latest_balance_date()
@@ -323,22 +342,20 @@ def _trailing(ledger: Ledger, year: Period) -> Period:
         full = year.lines.get(line)
         if full is None or line not in year.origins:
             continue
-        now = ledger.flow(line, balance_date, elapsed - 12, elapsed + 12)
-        before = None
-        if now:
-            hits = [f for facts in ledger.flows[line] for f in facts
-                    if f.tag == now.tag and abs((f.end - year_ago).days) <= 10 and abs(f.days - now.days) <= 10]
-            before = max(hits, key=lambda f: f.filed) if hits else None
+        now, before = _same_part(ledger, line, balance_date, year_ago, elapsed, year.origins[line].tag)
         if now and before:
             lines[line] = full + now.value - before.value
             origins[line] = _origin(now)
             filed.append(now.filed)
-    if not {"net_income"} <= lines.keys() or ("revenue" in year.lines and "revenue" not in lines) or (
+    # Banks change how they total their revenue between reports, and no rule here uses it.
+    sales_lost = "revenue" in year.lines and "revenue" not in lines and not ledger.balance("deposits", balance_date)
+    if "net_income" not in lines or sales_lost or (
         "operating_cash_flow" in year.lines and "operating_cash_flow" not in lines
     ):
         return year
     # A yearly figure stands in for small lines the quarterly report skips.
-    for line in ("interest_expense", "stock_pay", "depreciation", "property_sale_gains", "income_tax"):
+    for line in ("interest_expense", "stock_pay", "depreciation", "property_sale_gains", "property_impairment",
+                 "income_tax"):
         if line not in lines and line in year.lines:
             lines[line], origins[line] = year.lines[line], year.origins[line]
     period = Period(balance_date, max(filed), lines, origins)
@@ -381,7 +398,7 @@ def build(raw: dict, symbol: str, as_of: date, sic: int | None = None, name: str
     if not periods:
         raise NotFound("no_statements", symbol, symbol=symbol)
     latest = _trailing(ledger, periods[-1])
-    result = Financials(symbol=symbol, name=name or raw.get("entityName", symbol), currency="USD",
+    result = Financials(symbol=symbol, name=tidy_name(name or raw.get("entityName", symbol)), currency="USD",
                         source="sec", sic=sic, cik=raw.get("cik"), years=periods, latest=latest)
     try:
         before = latest.end.replace(year=latest.end.year - 1)
@@ -430,14 +447,73 @@ def merge_facts(old: dict, new: dict) -> dict:
     return merged
 
 
-def company_facts(cik: int, fresh: bool = False) -> Reply:
+def _accessions(raw: dict) -> set[str]:
+    return {row["accn"] for tags in raw.get("facts", {}).values() for body in tags.values()
+            for rows in body.get("units", {}).values() for row in rows}
+
+
+def _only(raw: dict, accessions: set[str]) -> dict:
+    """The part of a record that comes from the given reports."""
+    kept: dict = {"facts": {}}
+    for area, tags in raw.get("facts", {}).items():
+        for tag, body in tags.items():
+            for unit, rows in body.get("units", {}).items():
+                rows = [row for row in rows if row["accn"] in accessions]
+                if rows:
+                    kept["facts"].setdefault(area, {}).setdefault(tag, {"units": {}})["units"][unit] = rows
+    return kept
+
+
+def _co_registrant(report: Filing) -> int | None:
+    """The other company number a joint report was stored under."""
+    end = date.fromisoformat(report.period)
+    # The SEC names a balance sheet date after the closest end of a quarter.
+    ends = [date(y, m, d) for y in (end.year - 1, end.year) for m, d in ((3, 31), (6, 30), (9, 30), (12, 31))]
+    near = min(ends, key=lambda q: abs((q - end).days))
+    frame = source().get(f"https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY{near.year}Q{near.month // 3}I.json",
+                         max_age=DAY)
+    return next((row["cik"] for row in frame.data["data"] if row["accn"] == report.accession), None)
+
+
+def with_joint_reports(raw: dict, cik: int, fresh: bool = False) -> tuple[dict, Filing | None]:
+    """Adds reports the SEC keeps under another number, and names the newest
+    report that is still missing, if any.
+
+    A parent and its subsidiary may file one joint report. Since 2026 the SEC
+    lists the figures of many such reports only under the subsidiary, so the
+    parent's own record silently stops growing."""
+    listed = [f for f in filings(submissions(cik, 0 if fresh else 6 * 3600).data) if f.period]
+    known = _accessions(raw)
+    if not listed or listed[0].accession in known:
+        return raw, None
+    try:
+        other = _co_registrant(listed[0])
+    except NotFound:
+        other = None
+    if other and other != cik:
+        shared = source().get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{other:010d}.json", max_age=DAY, fresh=fresh)
+        raw = {**merge_facts(raw, _only(shared.data, {f.accession for f in listed} - known)), "cik": cik,
+               "entityName": raw.get("entityName")}
+        if listed[0].accession in _accessions(raw):
+            return raw, None
+    return raw, listed[0]
+
+
+def company_facts(cik: int, fresh: bool = False) -> tuple[Reply, Filing | None]:
+    """Every figure a company reported, and its newest report if that is not included yet."""
     reply = source().get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json",
                          max_age=DAY, fresh=fresh)
+    raw, stale, missing = reply.data, reply.stale, None
     if cik in PREDECESSORS:
         old = source().get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{PREDECESSORS[cik]:010d}.json",
                            max_age=90 * DAY)
-        return Reply(merge_facts(old.data, reply.data), reply.fetched, reply.stale)
-    return reply
+        raw = merge_facts(old.data, raw)
+    try:
+        raw, missing = with_joint_reports(raw, cik, fresh)
+    except SourceError as error:
+        log.info("Joint reports not checked for %s: %s", cik, error)
+        stale = True
+    return Reply(raw, reply.fetched, stale), missing
 
 
 def submissions(cik: int, max_age: float = 6 * 3600) -> Reply:

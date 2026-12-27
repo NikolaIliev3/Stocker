@@ -90,6 +90,7 @@ class Part:
     name: str
     value: float
     score: float
+    mark: float  # against the fixed marks alone
     typical: float | None  # middle value among similar companies
 
 
@@ -99,6 +100,13 @@ class Answer:
     score: float | None
     parts: list[Part]
     applies: bool = True
+
+    @property
+    def plain(self) -> float | None:
+        """The score without comparing. A company is called unsafe for what it
+        is, never for standing beside even stronger ones."""
+        marks = [p.mark for p in self.parts if p.name != "deposit_share"]
+        return sum(marks) / len(marks) if marks and self.score is not None else None
 
 
 def answer(question: str, names: list[str], measures: dict[str, float], peers: list[dict[str, float]]) -> Answer:
@@ -110,11 +118,12 @@ def answer(question: str, names: list[str], measures: dict[str, float], peers: l
         if value is None:
             continue
         others = sorted(p[name] for p in peers if name in p)
-        score, typical = mark(name, value), None
+        plain = mark(name, value)
+        score, typical = plain, None
         if len(others) >= ENOUGH:
             score = (score + standing(name, value, others)) / 2
             typical = others[len(others) // 2]
-        found.append(Part(name, value, score, typical))
+        found.append(Part(name, value, score, plain, typical))
     # Not every business has stock or bills to collect, so those two are extras.
     needed = [n for n in names if n not in ("inventory_days_change", "receivable_days_change")]
     known = [p for p in found if p.name in needed]

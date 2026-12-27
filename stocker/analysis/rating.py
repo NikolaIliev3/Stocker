@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from ..financials import Financials, liquid_funds
-from .kinds import BANK, INSURER, PROPERTY, UNPROFITABLE
+from .kinds import BANK, INSURER, PROPERTY, UNPROFITABLE, has_lending_arm
 from .measures import free_cash_flow, runway_years
 from .peers import core_earnings
 from .scores import BUSINESS, CASH, DEBTS, Answer
@@ -47,6 +47,8 @@ def warnings(data: Financials, group: str, measures: dict[str, float], value: Va
         add("negative_equity", (income or 0) <= 0, equity=equity)
     if income is not None and income < 0 and group != UNPROFITABLE:
         add("loss", False, income=income)
+    if has_lending_arm(data):
+        add("lending_arm", False)
     if not lender:
         cover = measures.get("interest_cover")
         if cover is not None and group != UNPROFITABLE:
@@ -54,8 +56,10 @@ def warnings(data: Financials, group: str, measures: dict[str, float], value: Va
             if cover < (1.0 if group == PROPERTY else 1.5):
                 add("thin_interest_cover", True, cover=cover)
         cash, funds, due = latest.get("operating_cash_flow"), liquid_funds(latest), latest.get("short_debt")
-        if due and funds is not None and cash is not None and group != PROPERTY and due > funds + max(0.0, cash):
-            add("debt_due", True, due=due, funds=funds)
+        if due and funds is not None and cash is not None and group != PROPERTY and due > funds + max(0.0, cash) \
+                and not has_lending_arm(data):
+            # A company that covers its interest well can borrow again to repay.
+            add("debt_due", cover is None or cover < 2.5, due=due, funds=funds)
         rows = [(p.get("net_income"), p.get("operating_cash_flow")) for p in data.years[-2:]]
         if len(rows) == 2 and all(a is not None and b is not None and a > 0 > b for a, b in rows):
             add("profit_without_cash", True)
@@ -107,10 +111,13 @@ def rate(data: Financials, group: str, answers: dict[str, Answer], value: Value 
     if group == UNPROFITABLE:
         return Rating(UNKNOWN, ["unprofitable"])
     business, debts, cash = answers[BUSINESS], answers[DEBTS], answers[CASH]
-    missing = [a.question for a in (business, debts, cash) if a.applies and a.score is None]
-    if business.score is not None and business.score < 35:
+    missing = [a.question for a in (business, debts, cash) if a.applies and a.score is None
+               and not (a is debts and has_lending_arm(data))]
+    if business.plain is not None and business.plain < 30:
         return Rating(AVOID, ["weak_business"])
-    if debts.score is not None and debts.score < 30:
+    # Banks live on borrowed money. Their mark reaches 15 at 5% of own money, near what large banks must keep.
+    # Life insurers hold savings for others, so only a very thin cushion (3%) counts there.
+    if debts.plain is not None and debts.plain < {BANK: 15, INSURER: 1}.get(group, 25):
         return Rating(AVOID, ["weak_debts"])
     if missing:
         return Rating(UNKNOWN, [f"missing_{q}" for q in missing])

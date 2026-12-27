@@ -230,22 +230,24 @@ def exchange_rate(base: str, quote: str) -> tuple[float, date]:
 # ---- Statements for companies that do not report to the SEC ---------------
 
 _LINES = {
-    "OperatingRevenue": "revenue", "TotalRevenue": "revenue", "CostOfRevenue": "cost_of_revenue", "GrossProfit": "gross_profit",
+    "OperatingRevenue": "revenue", "TotalRevenue": "revenue",
+    "CostOfRevenue": "cost_of_revenue", "GrossProfit": "gross_profit",
     "OperatingIncome": "operating_income", "PretaxIncome": "pretax_income", "TaxProvision": "income_tax",
     "NetIncomeCommonStockholders": "net_income", "InterestExpense": "interest_expense",
     "OperatingCashFlow": "operating_cash_flow", "CapitalExpenditure": "capex",
     "ReconciledDepreciation": "depreciation", "StockBasedCompensation": "stock_pay",
     "CashDividendsPaid": "dividends", "RepurchaseOfCapitalStock": "buybacks",
-    "NetInterestIncome": "net_interest_income", "DilutedAverageShares": "diluted_shares",
+    "NetInterestIncome": "net_interest_income", "OrdinarySharesNumber": "diluted_shares",
     "TotalAssets": "assets", "CurrentAssets": "current_assets",
     "TotalLiabilitiesNetMinorityInterest": "liabilities", "CurrentLiabilities": "current_liabilities",
     "StockholdersEquity": "equity", "CashAndCashEquivalents": "cash",
     "OtherShortTermInvestments": "short_investments", "LongTermDebt": "long_debt",
     "CurrentDebt": "short_debt", "AccountsReceivable": "receivables", "Inventory": "inventory",
-    "Goodwill": "goodwill", "OtherIntangibleAssets": "intangibles",
+    "TotalDebt": "all_debt", "Goodwill": "goodwill", "OtherIntangibleAssets": "intangibles",
 }
 _BALANCE = {"assets", "current_assets", "liabilities", "current_liabilities", "equity", "cash",
-            "short_investments", "long_debt", "short_debt", "receivables", "inventory", "goodwill", "intangibles"}
+            "short_investments", "long_debt", "short_debt", "receivables", "inventory", "goodwill", "intangibles",
+            "all_debt"}
 _SPENT = {"capex", "dividends", "buybacks"}  # Yahoo shows these as negative numbers.
 
 
@@ -289,7 +291,12 @@ def statements(symbol: str, name: str) -> Financials:
             for day, value, _ in rows.get(f"{kind}{key}", []):
                 if abs((day - period.end).days) <= 6:
                     period.lines[line] = abs(value) if line in _SPENT else value
-                    period.origins[line] = Origin(f"Yahoo {key}")
+                    # Yahoo restates old share counts for later splits, so they count as of today.
+                    period.origins[line] = Origin(f"Yahoo {key}", filed=date.today() if line == "diluted_shares" else None)
+        # Some companies show one total for debt and rents, and no split.
+        whole, origin = period.lines.pop("all_debt", None), period.origins.pop("all_debt", None)
+        if whole is not None and not {"long_debt", "short_debt"} & period.lines.keys():
+            period.lines["long_debt"], period.origins["long_debt"] = whole, origin
 
     years = []
     for end, _, _ in rows["annualNetIncomeCommonStockholders"]:
@@ -307,7 +314,16 @@ def statements(symbol: str, name: str) -> Financials:
         if "net_income" in period.lines and "assets" in period.lines:
             latest = period
     result = Financials(symbol, name, currency, "yahoo", years=years, latest=latest)
-    result.notes.append("lower_quality_source")
+    if latest is not years[-1] and (latest.end - years[-1].end).days <= 300:
+        # Interim reports outside the US often leave out the split of the debt.
+        borrowed = [line for line in ("long_debt", "short_debt") if line in latest.lines]
+        if not borrowed:
+            for line in ("long_debt", "short_debt"):
+                if line in years[-1].lines:
+                    latest.lines[line], latest.origins[line] = years[-1].lines[line], years[-1].origins[line]
+                    borrowed.append(line)
+            if borrowed:
+                result.notes.append("debt_from_year_end")
     if latest is years[-1]:
         result.year_ago = years[-2] if len(years) > 1 else None
     else:
@@ -320,6 +336,14 @@ def statements(symbol: str, name: str) -> Financials:
     result.shares = latest.get("diluted_shares") or years[-1].get("diluted_shares")
     result.shares_date = result.shares_filed = latest.end
     return result
+
+
+def industry(symbol: str) -> str | None:
+    """Yahoo's name for the company's industry, such as 'banks-diversified'."""
+    try:
+        return summary(symbol, "assetProfile")["assetProfile"].get("industryKey")
+    except (KeyError, TypeError, StockerError):
+        return None
 
 
 def next_report(symbol: str) -> date | None:

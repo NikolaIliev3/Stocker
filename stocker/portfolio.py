@@ -168,7 +168,9 @@ def advise(verdict: str, reasons: list[str], price: float, high: float | None, w
            bought: dict | None, scores: dict[str, float | None], holdings: int = 10) -> Advice:
     """What to do with shares already owned. ``bought`` is the rating saved at purchase."""
     if verdict == "avoid":
-        if bought and bought["verdict"] == "avoid":
+        if not bought:
+            return Advice("review", reasons)  # Nothing was saved then, so nothing can be said to have changed.
+        if bought["verdict"] == "avoid":
             return Advice("review", ["avoid_from_start"])
         return Advice("reduce", ["case_broken"] + reasons)
     # With only a few holdings every one is large. The page says so once for the

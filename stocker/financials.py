@@ -1,6 +1,7 @@
 """The company figures every calculation uses, whatever source they came from."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -93,3 +94,40 @@ def liquid_funds(period: Period | None) -> float | None:
     if period is None or period.get("cash") is None:
         return None
     return period.get("cash") + (period.get("short_investments") or 0.0)
+
+
+_KEEP = {"IBM", "AT&T", "UPS", "CVS", "KLA", "PPG", "CSX", "CDW", "HCA", "NRG", "PNC", "AES", "CMS", "DTE", "PPL", "CNA",
+         "CNO", "TJX", "EOG", "BWX", "NVR", "USA", "US", "LLC", "LP", "PLC", "NV", "SA", "AG", "SE", "II", "III", "IV",
+         "ITT", "MSCI", "MGIC", "AGCO", "ADT", "ADP", "HF", "ICU", "UMB", "WSFS", "TFS", "FNB", "SLM", "KKR", "TPG"}
+_FORMS = {"JPMORGAN": "JPMorgan", "MCDONALDS": "McDonald's", "UNITEDHEALTH": "UnitedHealth", "EBAY": "eBay",
+          "LOWES": "Lowe's",
+          "NEXTERA": "NextEra", "CONOCOPHILLIPS": "ConocoPhillips", "NIKE": "Nike", "MACYS": "Macy's", "KOHLS": "Kohl's"}
+_SMALL = {"OF", "AND", "THE", "FOR", "IN", "ON", "AT", "BY", "DE", "DU", "DEL"}
+_ENDINGS = re.compile(
+    r"[ ,]+(?:INC|INCORPORATED|CORP|CORPORATION|CO|COMPANY|LTD|LIMITED|& CO|COS|PLC|N\.?V|S\.?A|A/S|SE|AG|HOLDING CO)\.?$",
+    re.I)
+
+
+def tidy_name(name: str) -> str:
+    """'CATERPILLAR INC' as people write it: 'Caterpillar'."""
+    name = re.sub(r"\s+[/\\]\s*[A-Z .]{1,12}[/\\]?\s*$", "", name.strip())
+    name = re.sub(r"\s*\((?:THE|DE|NEW)\)$", "", name, flags=re.I)
+    short = _ENDINGS.sub("", name).rstrip(" ,&")
+    if len(short) >= 2 and short.upper() not in ("THE", "FIRST"):
+        name = short
+    if name.upper() in _FORMS:
+        return _FORMS[name.upper()]
+    if name != name.upper() or len(name) <= 4:
+        return name
+    words = []
+    for i, word in enumerate(name.split()):
+        bare = word.strip(".,()")
+        if bare in _FORMS:
+            words.append(_FORMS[bare])
+        elif bare in _KEEP or re.search(r"[.0-9]", bare) or (len(bare) <= 3 and not re.search("[AEIOUY]", bare)):
+            words.append(word)
+        elif bare in _SMALL and i:
+            words.append(word.lower())
+        else:
+            words.append(re.sub(r"[A-Z][A-Z']*", lambda m: m[0].capitalize(), word))
+    return " ".join(words)

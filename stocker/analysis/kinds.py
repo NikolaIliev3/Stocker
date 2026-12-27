@@ -25,6 +25,16 @@ _SECTORS = [
 ]
 
 
+# Makers that lend to their own buyers: Ford, General Motors, Caterpillar, Deere,
+# Paccar, Harley-Davidson, Textron, CNH and CarMax. Most of their debt pays for those
+# loans, and their operating profit is already counted after that interest.
+LENDING_ARMS = {37996, 1467858, 18230, 315189, 75362, 793952, 217346, 1567094, 1170010}
+
+
+def has_lending_arm(data: Financials) -> bool:
+    return data.cik in LENDING_ARMS
+
+
 def sector(sic: int | None) -> str:
     if sic:
         for low, high, name in _SECTORS:
@@ -42,7 +52,9 @@ def kind(data: Financials) -> str:
     if 6300 <= sic <= 6399 and sic != 6324:
         return INSURER
     if sic == 6798:
-        return PROPERTY
+        # Mortgage trusts lend money and own almost no buildings that wear out.
+        wear, assets = data.line("depreciation"), data.line("assets")
+        return BANK if assets and (wear or 0) < 0.005 * assets else PROPERTY
     if _never_profitable(data):
         return UNPROFITABLE
     return REGULAR
@@ -60,5 +72,52 @@ def _never_profitable(data: Financials) -> bool:
     return sum(v <= 0 for v in recent) >= max(1, len(recent) - 1)
 
 
-def cik_group(sic: int | None, digits: int) -> int | None:
+# Yahoo's industry names -> the closest SIC number, for companies the SEC does not number.
+YAHOO_INDUSTRIES = {
+    "agricultural-inputs": 2870, "building-materials": 3270, "chemicals": 2800, "specialty-chemicals": 2890,
+    "lumber-wood-production": 2421, "paper-paper-products": 2621, "aluminum": 3334, "copper": 1000,
+    "other-industrial-metals-mining": 1000, "gold": 1040, "silver": 1040, "other-precious-metals-mining": 1040,
+    "coking-coal": 1220, "steel": 3312, "apparel-manufacturing": 2300, "footwear-accessories": 3021,
+    "luxury-goods": 2300, "textile-manufacturing": 2200, "apparel-retail": 5651, "department-stores": 5311,
+    "home-improvement-retail": 5211, "internet-retail": 5961, "specialty-retail": 5990, "auto-manufacturers": 3711,
+    "auto-parts": 3714, "auto-truck-dealerships": 5500, "recreational-vehicles": 3790,
+    "furnishings-fixtures-appliances": 2510, "residential-construction": 1531, "packaging-containers": 2650,
+    "personal-services": 7200, "restaurants": 5812, "gambling": 7990, "resorts-casinos": 7011, "lodging": 7011,
+    "leisure": 3949, "travel-services": 4700, "banks-diversified": 6021, "banks-regional": 6022,
+    "mortgage-finance": 6162, "asset-management": 6282, "capital-markets": 6211,
+    "financial-data-stock-exchanges": 6200, "credit-services": 6141, "financial-conglomerates": 6199,
+    "insurance-life": 6311, "insurance-property-casualty": 6331, "insurance-diversified": 6331,
+    "insurance-reinsurance": 6331, "insurance-specialty": 6351, "insurance-brokers": 6411,
+    "real-estate-development": 6552, "real-estate-services": 6531, "real-estate-diversified": 6512,
+    "reit-healthcare-facilities": 6798, "reit-hotel-motel": 6798, "reit-industrial": 6798, "reit-office": 6798,
+    "reit-residential": 6798, "reit-retail": 6798, "reit-specialty": 6798, "reit-diversified": 6798,
+    "reit-mortgage": 6798, "beverages-brewers": 2082, "beverages-wineries-distilleries": 2085,
+    "beverages-non-alcoholic": 2086, "confectioners": 2060, "farm-products": 100, "household-personal-products": 2840,
+    "packaged-foods": 2000, "education-training-services": 8200, "discount-stores": 5331, "food-distribution": 5140,
+    "grocery-stores": 5411, "tobacco": 2111, "biotechnology": 2836, "drug-manufacturers-general": 2834,
+    "drug-manufacturers-specialty-generic": 2834, "healthcare-plans": 6324, "medical-care-facilities": 8062,
+    "pharmaceutical-retailers": 5912, "health-information-services": 7374, "medical-devices": 3845,
+    "medical-instruments-supplies": 3841, "diagnostics-research": 8071, "medical-distribution": 5122,
+    "utilities-regulated-electric": 4911, "utilities-regulated-gas": 4924, "utilities-regulated-water": 4941,
+    "utilities-diversified": 4931, "utilities-independent-power-producers": 4911, "utilities-renewable": 4911,
+    "advertising-agencies": 7311, "publishing": 2711, "broadcasting": 4833, "entertainment": 7812,
+    "internet-content-information": 7370, "electronic-gaming-multimedia": 7372, "telecom-services": 4813,
+    "oil-gas-integrated": 2911, "oil-gas-e-p": 1311, "oil-gas-drilling": 1381, "oil-gas-equipment-services": 1389,
+    "oil-gas-midstream": 4922, "oil-gas-refining-marketing": 2911, "thermal-coal": 1220, "uranium": 1090,
+    "aerospace-defense": 3760, "specialty-business-services": 7389, "consulting-services": 8742,
+    "rental-leasing-services": 7350, "security-protection-services": 7380, "staffing-employment-services": 7363,
+    "conglomerates": 3490, "engineering-construction": 1600, "infrastructure-operations": 4900,
+    "building-products-equipment": 3430, "farm-heavy-construction-machinery": 3523, "industrial-distribution": 5080,
+    "business-equipment-supplies": 3570, "specialty-industrial-machinery": 3560, "metal-fabrication": 3440,
+    "pollution-treatment-controls": 3560, "tools-accessories": 3420, "electrical-equipment-parts": 3600,
+    "airports-air-services": 4581, "airlines": 4512, "railroads": 4011, "marine-shipping": 4412, "trucking": 4213,
+    "integrated-freight-logistics": 4210, "waste-management": 4953, "information-technology-services": 7370,
+    "software-application": 7372, "software-infrastructure": 7372, "communication-equipment": 3663,
+    "computer-hardware": 3571, "consumer-electronics": 3651, "electronic-components": 3670,
+    "electronics-computer-distribution": 5045, "scientific-technical-instruments": 3825, "semiconductors": 3674,
+    "semiconductor-equipment-materials": 3559, "solar": 3674,
+}
+
+
+def industry_group(sic: int | None, digits: int) -> int | None:
     return None if not sic else sic // 10 ** (4 - digits)

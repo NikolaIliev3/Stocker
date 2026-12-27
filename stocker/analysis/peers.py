@@ -13,8 +13,8 @@ from datetime import date
 
 from .. import paths
 from ..financials import Financials
-from .kinds import BANK, INSURER, PROPERTY, cik_group, kind
-from .measures import all_measures, funds_from_operations, tax_rate
+from .kinds import BANK, INSURER, PROPERTY, industry_group, kind
+from .measures import all_measures, funds_from_operations, owners_interest, tax_rate
 
 WANTED, ENOUGH = 17, 8
 
@@ -45,7 +45,7 @@ def core_earnings(data: Financials) -> float | None:
     income = latest.get("operating_income")
     if income is None:
         return None
-    before_tax = income - max(0.0, latest.get("interest_expense") or 0.0)
+    before_tax = income - owners_interest(data)
     return before_tax * (1 - tax_rate(latest)) if before_tax > 0 else before_tax
 
 
@@ -66,12 +66,20 @@ def choose(rows: list[Row], cik: int, sic: int | None, group: str, size: float) 
     pool = [r for r in rows if r.kind == group and r.cik != cik and r.sic]
     found: list[Row] = []
     for digits in (4, 3, 2):
-        code = cik_group(sic, digits)
-        found = [r for r in pool if cik_group(r.sic, digits) == code]
+        code = industry_group(sic, digits)
+        found = [r for r in pool if industry_group(r.sic, digits) == code]
         if len(found) >= ENOUGH:
             break
     found.sort(key=lambda r: abs(math.log(r.size / size)))
     return found[:WANTED]
+
+
+def directory() -> dict[str, tuple[int, int | None, str]]:
+    """Symbol -> company number, industry and name, for every listed company that files with the SEC."""
+    path = paths.BUNDLED / "directory.json.gz"
+    if not path.exists():
+        return {}
+    return {symbol: tuple(entry) for symbol, entry in json.loads(gzip.decompress(path.read_bytes())).items()}
 
 
 def bundled() -> tuple[list[Row], date | None]:
@@ -82,7 +90,9 @@ def bundled() -> tuple[list[Row], date | None]:
     return [Row(**r) for r in table["rows"]], date.fromisoformat(table["made"])
 
 
-def save_bundle(rows: list[Row], made: date) -> None:
+def save_bundle(rows: list[Row], made: date, symbols: dict[str, tuple]) -> None:
     paths.BUNDLED.mkdir(exist_ok=True)
     body = json.dumps({"made": made.isoformat(), "rows": [asdict(r) for r in rows]}, separators=(",", ":"))
     (paths.BUNDLED / "companies.json.gz").write_bytes(gzip.compress(body.encode(), 9, mtime=0))
+    (paths.BUNDLED / "directory.json.gz").write_bytes(
+        gzip.compress(json.dumps(symbols, separators=(",", ":")).encode(), 9, mtime=0))
