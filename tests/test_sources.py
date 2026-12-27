@@ -356,3 +356,66 @@ def test_report_found_nowhere_is_named(monkeypatch):
     monkeypatch.setattr(sec, "source", lambda: Pages(submissions=listed("j-1")))
     raw, missing = sec.with_joint_reports(two_years(), 1)
     assert missing.accession == "j-1"
+
+
+# Mistakes found by comparing 60 companies with a second source --------------------------------
+
+def last(raw, sic=2000):
+    return sec.build(raw, "T", date(2026, 6, 1), sic).years[-1]
+
+
+def test_full_year_in_a_quarterly_report_does_not_replace_the_annual_one():
+    raw = two_years()  # First Community Bankshares did this in 2026.
+    raw["facts"]["us-gaap"]["NetIncomeLoss"]["units"]["USD"].append(
+        flow("2024-01-01", "2024-12-31", 4.0, "2026-05-08", "10-Q", "q-1"))
+    assert last(raw).get("net_income") == 20
+
+
+def test_dividend_of_preferred_shares_is_not_the_owners_profit():
+    s, e, f = YEARS[1]
+    raw = two_years(NetIncomeLossAvailableToCommonStockholdersBasic=[flow(s, e, 17.0, f)],
+                    PreferredStockValue=[balance(e, 50.0, f)])
+    year = last(raw)
+    assert year.get("net_income") == 17 and year.get("equity") == 200 and year.get("common_equity") == 150
+    assert "common_income" not in year.lines
+
+
+def test_part_owned_by_others_is_left_out():
+    s, e, f = YEARS[1]
+    whole = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+    raw = two_years(MinorityInterest=[balance(e, 30.0, f)], **{whole: [balance(e, 230.0, f)]})
+    del raw["facts"]["us-gaap"]["StockholdersEquity"]
+    assert last(raw).get("equity") == 200
+
+
+def test_wrongly_labelled_negative_equity():
+    s, e, f = YEARS[1]  # National Fuel Gas, 2024.
+    whole = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+    raw = two_years(StockholdersEquity=[balance(e, -15.0, f)], **{whole: [balance(e, 230.0, f)]})
+    assert last(raw).get("equity") == 230
+
+
+def test_bank_income_has_two_parts():
+    s, e, f = YEARS[1]
+    raw = two_years(Deposits=[balance(e, 400.0, f)], InterestIncomeExpenseNet=[flow(s, e, 332.0, f)],
+                    NoninterestIncome=[flow(s, e, 18.0, f)])
+    assert last(raw, 6022).get("revenue") == 350
+
+
+def test_software_counts_as_investment_once():
+    parts = {"PaymentsToAcquirePropertyPlantAndEquipment": 30.0, "PaymentsToAcquireSoftware": 12.0}
+    raw = two_years(**{t: [flow(s, e, v, f) for s, e, f in YEARS] for t, v in parts.items()})
+    data = sec.build(raw, "T", date(2025, 6, 1), 7370)
+    assert [p.get("capex") for p in data.years] == [42, 42] and data.latest.get("capex") == 42
+
+
+def test_gross_profit_is_only_worked_out_where_costs_are_one_line():
+    s, e, f = YEARS[1]
+    raw = two_years(CostOfGoodsAndServicesSold=[flow(s, e, 120.0, f)])
+    assert last(raw, 2000).get("gross_profit") == 80
+    assert last(raw, 6324).get("gross_profit") is None and last(raw, 1311).get("gross_profit") is None
+
+
+def test_interest_filed_with_a_minus():
+    s, e, f = YEARS[1]
+    assert last(two_years(InterestExpense=[flow(s, e, -7.0, f)])).get("interest_expense") == 7

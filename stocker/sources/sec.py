@@ -68,6 +68,8 @@ TAGS: dict[str, list[list[str]]] = {
     ],
     "income_tax": [["IncomeTaxExpenseBenefit"]],
     "net_income": [["NetIncomeLoss"], ["NetIncomeLossAvailableToCommonStockholdersBasic"], ["ProfitLoss"]],
+    # Profit after the dividend of preferred shares. It replaces net_income and is not kept.
+    "common_income": [["NetIncomeLossAvailableToCommonStockholdersBasic"]],
     "interest_expense": [
         ["InterestExpense"], ["InterestExpenseNonoperating"], ["InterestAndDebtExpense"],
         ["InterestExpenseDebt"], ["InterestExpenseOperating"], ["InterestPaidNet"], ["InterestPaid"],
@@ -81,6 +83,7 @@ TAGS: dict[str, list[list[str]]] = {
         ["PaymentsToAcquireOtherPropertyPlantAndEquipment"],
         ["PaymentsForCapitalImprovements"],
     ],
+    "software": [["PaymentsToDevelopSoftware", "PaymentsForSoftware", "PaymentsToAcquireSoftware"]],
     "depreciation": [
         ["DepreciationDepletionAndAmortization"], ["DepreciationAmortizationAndAccretionNet"],
         ["DepreciationAndAmortization"], ["Depreciation"],
@@ -97,6 +100,7 @@ TAGS: dict[str, list[list[str]]] = {
     "property_impairment": [["ImpairmentOfRealEstate"], ["AssetImpairmentCharges"],
                             ["ImpairmentOfLongLivedAssetsHeldForUse"]],
     "net_interest_income": [["InterestIncomeExpenseNet"]],
+    "other_bank_income": [["NoninterestIncome"]],
     "loan_loss_provision": [["ProvisionForLoanLeaseAndOtherLosses"], ["ProvisionForLoanAndLeaseLosses"],
                             ["FinancingReceivableCreditLossExpenseReversal"]],
     "diluted_shares": [["WeightedAverageNumberOfDilutedSharesOutstanding"],
@@ -127,14 +131,19 @@ TAGS: dict[str, list[list[str]]] = {
     "goodwill": [["Goodwill"]],
     "intangibles": [["IntangibleAssetsNetExcludingGoodwill"], ["FiniteLivedIntangibleAssetsNet"]],
     "deposits": [["Deposits"]],
+    "preferred_stock": [["PreferredStockValue", "PreferredStockValueOutstanding",
+                         "PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount",
+                         "PreferredStockIncludingAdditionalPaidInCapital"]],
 }
 BALANCE_LINES = {
     "assets", "current_assets", "liabilities", "current_liabilities", "equity", "cash",
     "short_investments", "long_investments", "long_debt", "short_debt", "receivables", "inventory", "goodwill",
-    "intangibles", "deposits",
+    "intangibles", "deposits", "preferred_stock",
 }
+# Helpers for the lines above, taken out again once they are used.
+HELPERS = ("common_income", "software", "other_bank_income")
 # Money paid out and shares counted. Some reports give them with a minus by mistake.
-NEVER_NEGATIVE = {"dividends", "capex", "buybacks", "diluted_shares"}
+NEVER_NEGATIVE = {"interest_expense", "dividends", "capex", "buybacks", "diluted_shares", "software"}
 # These two are separate borrowings, so they are added, not replaced.
 SHORT_DEBT_PARTS = ("ShortTermBorrowings", "CommercialPaper")
 REPORT_FORMS = ("10-K", "10-Q", "20-F", "40-F", "8-K", "6-K")
@@ -171,6 +180,9 @@ def _facts_for(raw: dict, tag: str, unit: str, as_of: date) -> list[Fact]:
         end = date.fromisoformat(row["end"])
         fact = Fact(start, end, float(row["val"]), filed, row.get("form", ""), row.get("accn", ""), tag)
         held = newest.get((start, end))
+        # A full year in an annual report is not replaced by a quarterly report. Those are often mislabelled.
+        if held and fact.days >= 340 and held.form.startswith(ANNUAL_FORMS) and not fact.form.startswith(ANNUAL_FORMS):
+            continue
         if held is None or fact.filed >= held.filed:
             newest[(start, end)] = fact
     return list(newest.values())
@@ -200,6 +212,8 @@ class Ledger:
                           for f in _facts_for(raw, tag, "USD/shares", as_of) if f.start is not None]
         self.debts = {tag: [f for f in _facts_for(raw, tag, "USD", as_of) if f.start is None]
                       for tag in ("SecuredDebt", "UnsecuredDebt")}
+        self.whole_equity, self.minority = ([f for f in _facts_for(raw, tag, "USD", as_of) if f.start is None] for tag in (
+            "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "MinorityInterest"))
         for tag in SHORT_DEBT_PARTS:
             self.parts += [f for f in _facts_for(raw, tag, "USD", as_of) if f.start is None]
 
@@ -209,7 +223,9 @@ class Ledger:
             hits = [f for f in facts if abs((f.end - end).days) <= 6 and low <= f.days <= high
                     and (start is None or abs((f.start - start).days) <= 10)]
             if hits:
-                return max(hits, key=lambda f: f.value if line == "revenue" else (f.filed, f.value))
+                # A quarterly report that repeats a full year is often mislabelled, so an annual one comes first.
+                annual = [f for f in hits if f.form.startswith(ANNUAL_FORMS)] if low >= 340 else []
+                return max(annual or hits, key=lambda f: f.value if line == "revenue" else (f.filed, f.value))
         return None
 
     def balance(self, line: str, end: date) -> Fact | None:
@@ -243,12 +259,28 @@ def _origin(fact: Fact) -> Origin:
     return Origin(fact.tag, fact.form, fact.accession, fact.filed)
 
 
+def _owners_equity(ledger: Ledger, period: Period) -> None:
+    """Leave out the part of subsidiaries that belongs to others, and undo a wrong label."""
+    def at_end(facts: list[Fact]) -> Fact | None:
+        hits = [f for f in facts if abs((f.end - period.end).days) <= 6]
+        return max(hits, key=lambda f: f.filed) if hits else None
+    whole, others, own = at_end(ledger.whole_equity), at_end(ledger.minority), period.origins.get("equity")
+    if not whole or not own:
+        return
+    if own.tag == whole.tag and others and 0 < others.value < abs(whole.value):
+        period.lines["equity"] = whole.value - others.value
+    elif own.tag != whole.tag and period.lines["equity"] < 0 < whole.value and not ledger.minority:
+        # Nobody else owns a part, so the two must be equal. The negative one is another item, wrongly labelled.
+        period.lines["equity"], period.origins["equity"] = whole.value, _origin(whole)
+
+
 def _add_balances(ledger: Ledger, period: Period) -> None:
     for line in BALANCE_LINES:
         fact = ledger.balance(line, period.end)
         if fact:
             period.lines[line] = fact.value
             period.origins[line] = _origin(fact)
+    _owners_equity(ledger, period)
     # Companies that report the current part of long-term debt and separate
     # short-term borrowings owe both.
     origin = period.origins.get("short_debt")
@@ -276,10 +308,22 @@ def _add_balances(ledger: Ledger, period: Period) -> None:
         period.origins["liabilities"] = Origin("Assets - StockholdersEquity", filed=period.filed)
 
 
-def _fill_gaps(period: Period) -> None:
+def _one_cost_line(sic: int | None) -> bool:
+    """Makers, sellers and software companies report all cost of sales in one line.
+    Others, such as health insurers and oil producers, spread it over several."""
+    return sic is not None and (2000 <= sic < 4000 and sic // 100 != 29 or 5000 <= sic < 6000 or 7370 <= sic < 7380)
+
+
+def _fill_gaps(period: Period, sic: int | None) -> None:
     """Work out lines a company leaves out from the ones it reports."""
     lines, origins = period.lines, period.origins
-    if "gross_profit" not in lines and {"revenue", "cost_of_revenue"} <= lines.keys():
+    income, common = lines.get("net_income"), lines.get("common_income")
+    if income is not None and common is not None and 0 < income - common < 0.6 * abs(income):
+        lines["net_income"], origins["net_income"] = common, origins["common_income"]
+    if "deposits" in lines and {"net_interest_income", "other_bank_income"} <= lines.keys():
+        lines["revenue"] = lines["net_interest_income"] + lines["other_bank_income"]
+        origins["revenue"] = Origin("InterestIncomeExpenseNet + NoninterestIncome", filed=period.filed)
+    if "gross_profit" not in lines and {"revenue", "cost_of_revenue"} <= lines.keys() and _one_cost_line(sic):
         lines["gross_profit"] = lines["revenue"] - lines["cost_of_revenue"]
         origins["gross_profit"] = Origin("Revenue - CostOfRevenue", filed=period.filed)
     if "operating_income" not in lines and "pretax_income" in lines:
@@ -287,7 +331,17 @@ def _fill_gaps(period: Period) -> None:
         origins["operating_income"] = Origin("PretaxIncome + InterestExpense", filed=period.filed)
 
 
-def _annual(ledger: Ledger, end: date) -> Period | None:
+def _finish(period: Period) -> None:
+    """Last step, after the twelve months have been added up from the separate lines."""
+    lines, origins = period.lines, period.origins
+    if "software" in lines and "capex" in lines and origins["capex"].tag == "PaymentsToAcquirePropertyPlantAndEquipment":
+        lines["capex"] += lines["software"]
+    for line in HELPERS:
+        lines.pop(line, None)
+        origins.pop(line, None)
+
+
+def _annual(ledger: Ledger, end: date, sic: int | None) -> Period | None:
     lines, origins, filed = {}, {}, []
     for line in ledger.flows:
         fact = ledger.flow(line, end, 340, 385)
@@ -307,7 +361,7 @@ def _annual(ledger: Ledger, end: date) -> Period | None:
                 origins["diluted_shares"] = Origin("NetIncomeLoss / " + each.tag, each.form, each.accession, each.filed)
     period = Period(end, max(filed), lines, origins)
     _add_balances(ledger, period)
-    _fill_gaps(period)
+    _fill_gaps(period, sic)
     return period
 
 
@@ -326,7 +380,7 @@ def _same_part(ledger: Ledger, line: str, end: date, year_ago: date, elapsed: in
     return None, None
 
 
-def _trailing(ledger: Ledger, year: Period) -> Period:
+def _trailing(ledger: Ledger, year: Period, sic: int | None) -> Period:
     """Last twelve months: full year + this year so far - same part of last year."""
     balance_date = ledger.latest_balance_date()
     if not balance_date or (balance_date - year.end).days < 60:
@@ -366,7 +420,7 @@ def _trailing(ledger: Ledger, year: Period) -> Period:
             lines[line], origins[line] = year.lines[line], year.origins[line]
     period = Period(balance_date, max(filed), lines, origins)
     _add_balances(ledger, period)
-    _fill_gaps(period)
+    _fill_gaps(period, sic)
     return period
 
 
@@ -400,10 +454,12 @@ def build(raw: dict, symbol: str, as_of: date, sic: int | None = None, name: str
           keep_years: int = 11) -> Financials:
     """Financials known on ``as_of``. Raises NotFound when there is no annual report."""
     ledger = Ledger(raw, as_of)
-    periods = [p for p in (_annual(ledger, end) for end in ledger.year_ends()[-keep_years:]) if p]
+    periods = [p for p in (_annual(ledger, end, sic) for end in ledger.year_ends()[-keep_years:]) if p]
     if not periods:
         raise NotFound("no_statements", symbol, symbol=symbol)
-    latest = _trailing(ledger, periods[-1])
+    latest = _trailing(ledger, periods[-1], sic)
+    for period in [*periods, latest]:
+        _finish(period)
     result = Financials(symbol=symbol, name=tidy_name(name or raw.get("entityName", symbol)), currency="USD",
                         source="sec", sic=sic, cik=raw.get("cik"), years=periods, latest=latest)
     try:

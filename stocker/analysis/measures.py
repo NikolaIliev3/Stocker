@@ -57,13 +57,13 @@ def return_on_capital(data: Financials) -> float | None:
 
 
 def return_on_equity(data: Financials) -> float | None:
-    return ratio(data.line("net_income"), data.average("equity"))
+    return ratio(data.line("net_income"), data.average("common_equity"))
 
 
 def dupont(data: Financials) -> dict[str, float] | None:
     """Return on equity split into margin, asset turnover and borrowing."""
     income, revenue = data.line("net_income"), data.line("revenue")
-    assets, equity = data.average("assets"), data.average("equity")
+    assets, equity = data.average("assets"), data.average("common_equity")
     if None in (income, revenue, assets, equity) or min(revenue, assets, equity) <= 0:
         return None
     return {"margin": income / revenue, "turnover": revenue / assets, "borrowing": assets / equity,
@@ -294,7 +294,7 @@ def _book_growth(data: Financials, splits=None) -> float | None:
     rows = []
     counted = all(split_shares(p, splits) for p in data.years[-6:])
     for period in data.years[-6:]:
-        shares, equity = split_shares(period, splits) if counted else 1.0, period.get("equity")
+        shares, equity = split_shares(period, splits) if counted else 1.0, period.get("common_equity")
         if not equity or equity <= 0:
             return None
         rows.append(equity / shares)

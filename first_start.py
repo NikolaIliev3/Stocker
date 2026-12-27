@@ -8,6 +8,7 @@ import argparse
 import os
 import subprocess
 import sys
+import tempfile
 import venv
 from pathlib import Path
 
@@ -50,9 +51,11 @@ public static class Maker {
   }
 }
 '@
+$ErrorActionPreference = 'Stop'
 $root = $env:STOCKER_ROOT
 $desktop = [Environment]::GetFolderPath('Desktop')
 [Maker]::Make("$desktop\Stocker.lnk", "$root\env\Scripts\pythonw.exe", '"' + "$root\Stocker.pyw" + '"', $root, "$root\stocker\web\stocker.ico")
+if (Test-Path "$desktop\Stocker.lnk") { 'shortcut made' } else { exit 1 }
 """
 
 
@@ -61,11 +64,16 @@ def say(english: str, bulgarian: str) -> None:
 
 
 def shortcut() -> bool:
-    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "-"], input=SHORTCUT,
-                          text=True, capture_output=True, env={**os.environ, "STOCKER_ROOT": str(ROOT)}, check=False)
-    if done.returncode:
-        print(done.stderr[-600:])
-    return done.returncode == 0
+    """Make the shortcut and look whether it is really there."""
+    with tempfile.TemporaryDirectory() as folder:
+        script = Path(folder, "shortcut.ps1")
+        script.write_text(SHORTCUT, encoding="utf-8-sig")
+        done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                              capture_output=True, env={**os.environ, "STOCKER_ROOT": str(ROOT)}, check=False)
+    made = done.returncode == 0 and b"shortcut made" in done.stdout
+    if not made:
+        print((done.stderr or done.stdout).decode("utf-8", "replace")[-600:])
+    return made
 
 
 def main() -> int:

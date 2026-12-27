@@ -248,14 +248,14 @@ _LINES = {
     "NetInterestIncome": "net_interest_income", "OrdinarySharesNumber": "diluted_shares",
     "TotalAssets": "assets", "CurrentAssets": "current_assets",
     "TotalLiabilitiesNetMinorityInterest": "liabilities", "CurrentLiabilities": "current_liabilities",
-    "StockholdersEquity": "equity", "CashAndCashEquivalents": "cash",
+    "StockholdersEquity": "equity", "PreferredStockEquity": "preferred_stock", "CashAndCashEquivalents": "cash",
     "OtherShortTermInvestments": "short_investments", "LongTermDebt": "long_debt",
     "CurrentDebt": "short_debt", "AccountsReceivable": "receivables", "Inventory": "inventory",
     "TotalDebt": "all_debt", "Goodwill": "goodwill", "OtherIntangibleAssets": "intangibles",
 }
 _BALANCE = {"assets", "current_assets", "liabilities", "current_liabilities", "equity", "cash",
             "short_investments", "long_debt", "short_debt", "receivables", "inventory", "goodwill", "intangibles",
-            "all_debt"}
+            "all_debt", "preferred_stock"}
 _SPENT = {"capex", "dividends", "buybacks"}  # Yahoo shows these as negative numbers.
 
 

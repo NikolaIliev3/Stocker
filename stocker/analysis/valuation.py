@@ -250,8 +250,8 @@ def growth_in_price(data: Financials, market_value: float, rate: float, rates: R
 def _normal_earnings(data: Financials) -> float | None:
     group = kind(data)
     if group in (BANK, INSURER):
-        now, equity = data.line("net_income"), data.line("equity")
-        returns = [ratio(p.get("net_income"), p.get("equity")) for p in data.years[-5:]]
+        now, equity = data.line("net_income"), data.line("common_equity")
+        returns = [ratio(p.get("net_income"), p.get("common_equity")) for p in data.years[-5:]]
         returns = [r for r in returns if r is not None]
         if now is None or not equity or equity <= 0 or not returns:
             return None
@@ -296,7 +296,7 @@ def _multiple_view(name: str, earnings: float | None, multiples: list[float], le
 def book_view(data: Financials, own: float) -> View | None:
     """Banks and insurers: a price above book value is earned only by a return
     above what owners ask for."""
-    equity = data.line("equity")
+    equity = data.line("common_equity")
     earnings = _normal_earnings(data)
     if not equity or equity <= 0 or not earnings or earnings <= 0:
         return None

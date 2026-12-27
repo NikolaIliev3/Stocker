@@ -16,7 +16,7 @@ FLOWS = (
 BALANCES = (
     "assets", "current_assets", "liabilities", "current_liabilities", "equity", "cash",
     "short_investments", "long_investments", "long_debt", "short_debt", "receivables", "inventory", "goodwill",
-    "intangibles", "deposits",
+    "intangibles", "deposits", "preferred_stock",
 )
 
 
@@ -40,6 +40,9 @@ class Period:
     origins: dict[str, Origin] = field(default_factory=dict)
 
     def get(self, name: str) -> float | None:
+        if name == "common_equity":  # What is left for ordinary shares after preferred ones.
+            equity, preferred = self.lines.get("equity"), self.lines.get("preferred_stock") or 0.0
+            return equity - preferred if equity and 0 < preferred < equity else equity
         return self.lines.get(name)
 
 

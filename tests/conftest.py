@@ -22,6 +22,10 @@ def own_folder(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def no_internet(monkeypatch):
     allowed = socket.socket.connect
+    # A proxy on this computer would carry a request out unseen.
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
 
     def connect(self, address):
         if isinstance(address, tuple) and address[0] not in ("127.0.0.1", "localhost", "::1"):
@@ -114,6 +118,15 @@ class World:
         self.reach("quotes")
         return {s: {"marketCap": self.shares[s].price * 100} for s in symbols if s in self.figures}
 
+    def submissions(self, cik, max_age=0):
+        from datetime import datetime, timezone
+
+        from stocker.net import Reply
+        self.reach("submissions")
+        columns = ("form", "accessionNumber", "filingDate", "reportDate", "primaryDocument")
+        return Reply({"cik": str(cik), "filings": {"recent": {c: [] for c in columns}}},
+                     datetime(2026, 6, 30, tzinfo=timezone.utc))
+
     def financials(self, symbol, name, fresh=False):
         from datetime import datetime, timezone
 
@@ -133,11 +146,12 @@ class World:
 @pytest.fixture
 def world(monkeypatch, store):
     from stocker import service as service_module
-    from stocker.sources import fred, yahoo
+    from stocker.sources import fred, sec, yahoo
     made = World()
     monkeypatch.setattr(yahoo, "history", made.history)
     monkeypatch.setattr(yahoo, "quotes", made.quotes)
     monkeypatch.setattr(yahoo, "next_report", lambda symbol: date(2026, 7, 28))
+    monkeypatch.setattr(sec, "submissions", made.submissions)
     monkeypatch.setattr(yahoo, "news", lambda symbol: made.reach("news") or [])
     monkeypatch.setattr(yahoo, "search", lambda words: made.reach("search") or [{"symbol": "GOOD", "name": "Good", "exchange": "X"}])
     monkeypatch.setattr(fred, "series", made.series)
