@@ -163,9 +163,11 @@ def _margins(data: Financials) -> tuple[float, float, float] | None:
     now = ratio(data.line("operating_income"), data.line("revenue"))
     if now is None or not past:
         return None
-    # One extraordinary quarter must not pass for a new normal: a margin counts
-    # only as far as a full year has already come close to it.
-    now = min(now, max(past) + 0.1 * abs(max(past)))
+    # A single extraordinary year must not pass for a new normal: a margin counts
+    # only as far as two different years have come close to it.
+    proven = sorted(past)[-2] if len(past) >= 3 else max(past)
+    limit = proven + 0.1 * abs(proven)
+    now, past = min(now, limit), [min(m, limit) for m in past]
     low, usual, high = quartiles(past)
     middle = (now + usual) / 2
     return min(middle * 0.95, (low + middle) / 2), middle, max(middle * 1.05, (high + middle) / 2)

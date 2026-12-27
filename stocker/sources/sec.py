@@ -133,8 +133,8 @@ BALANCE_LINES = {
     "short_investments", "long_investments", "long_debt", "short_debt", "receivables", "inventory", "goodwill",
     "intangibles", "deposits",
 }
-# Money paid out. Some reports give it with a minus by mistake.
-PAYMENTS = {"dividends", "capex", "buybacks"}
+# Money paid out and shares counted. Some reports give them with a minus by mistake.
+NEVER_NEGATIVE = {"dividends", "capex", "buybacks", "diluted_shares"}
 # These two are separate borrowings, so they are added, not replaced.
 SHORT_DEBT_PARTS = ("ShortTermBorrowings", "CommercialPaper")
 REPORT_FORMS = ("10-K", "10-Q", "20-F", "40-F", "8-K", "6-K")
@@ -192,7 +192,7 @@ class Ledger:
                     facts = [f for f in facts if f.start is None]
                 else:
                     facts = [f for f in facts if f.start is not None]
-                if line in PAYMENTS:
+                if line in NEVER_NEGATIVE:
                     facts = [replace(f, value=abs(f.value)) for f in facts]
                 found.append(facts)
             (self.balances if line in BALANCE_LINES else self.flows)[line] = found
