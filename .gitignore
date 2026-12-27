@@ -78,3 +78,9 @@ research_cache/
 *.app
 
 nul
+
+# Left by updates
+stocker.new/
+stocker.previous/
+stocker.failed/
+stocker.untested

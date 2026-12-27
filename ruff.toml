@@ -7,3 +7,4 @@ ignore = ["B905"]
 
 [lint.per-file-ignores]
 "tests/*" = ["E501"]
+"first_start.py" = ["E501"]

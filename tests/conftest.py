@@ -13,7 +13,7 @@ from stocker.sources.yahoo import History
 @pytest.fixture(autouse=True)
 def own_folder(tmp_path, monkeypatch):
     # The user's Windows folder has a Cyrillic name, so every test runs in one.
-    home = tmp_path / "Никола" / ".stocker"
+    home = tmp_path / "Потребител" / ".stocker"
     home.mkdir(parents=True)
     monkeypatch.setenv("STOCKER_HOME", str(home))
     return home

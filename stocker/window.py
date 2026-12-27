@@ -143,10 +143,12 @@ def run(way: str | None = None) -> int:
     _log_to_file()
     copy = OneCopy()
     if not copy.take():
-        address = copy.other()
-        if address:
-            show(address, way)
-            return 0
+        for _ in range(8):  # The first copy may still be starting.
+            address = copy.other()
+            if address:
+                show(address, way)
+                return 0
+            time.sleep(1)
         log.error("Another copy holds the lock but does not answer")
         return 1
     log.info("Stocker %s on Python %s", __version__, sys.version.split()[0])
@@ -165,6 +167,7 @@ def run(way: str | None = None) -> int:
     web = make_server("127.0.0.1", 0, app, threaded=True)
     address = f"http://127.0.0.1:{web.server_port}/?key={parts['key']}"
     copy.tell(address)
+    (paths.PACKAGE.parent / "stocker.untested").unlink(missing_ok=True)  # This version starts, so it may stay.
     threading.Thread(target=web.serve_forever, daemon=True).start()
     threading.Thread(target=_keep_checking, args=(parts["service"],), daemon=True).start()
     try:

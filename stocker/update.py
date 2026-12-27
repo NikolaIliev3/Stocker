@@ -17,13 +17,14 @@ import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from . import __version__, paths
+from . import __version__, paths, ready
 from .errors import SourceError, StockerError
 from .net import Source
 
 log = logging.getLogger(__name__)
 RELEASES = "https://api.github.com/repos/NikolaIliev3/Stocker/releases/latest"
 FILE = re.compile(r"^stocker-(\d+\.\d+\.\d+)\.zip$")
+BESIDE = ("requirements.txt", "requirements-window.txt", "Stocker.pyw", "Stocker.bat", "first_start.py", "README.md")
 LARGEST = 80 * 1024 * 1024
 _source: Source | None = None
 
@@ -117,7 +118,12 @@ def install() -> dict:
         raise
     shutil.rmtree(previous, ignore_errors=True)
     shutil.copytree(home / "stocker", previous)
+    # The start script puts the previous version back while this mark exists.
+    (home / "stocker.untested").write_text(found["newest"], encoding="utf-8")
     shutil.copytree(staged / "stocker", home / "stocker", dirs_exist_ok=True)
-    shutil.copy2(staged / "requirements.txt", home / "requirements.txt")
+    for name in BESIDE:
+        if (staged / name).exists():
+            shutil.copy2(staged / name, home / name)
+    ready.mark(home)
     shutil.rmtree(staged, ignore_errors=True)
     return {"installed": found["newest"]}

@@ -1,0 +1,2 @@
+# Gives Stocker a window of its own. Without it, Stocker opens in Microsoft Edge.
+pywebview~=6.2
