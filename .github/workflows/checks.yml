@@ -24,6 +24,8 @@ jobs:
       - run: python -m ruff check .
       - if: runner.os == 'Linux'
         run: python -m playwright install --with-deps chromium
+      # Some tests ask the real Claude Code, without an account, whether it still understands Stocker.
+      - run: npm install -g @anthropic-ai/claude-code
       - run: python -m pytest -q -rs tests
 
   install:

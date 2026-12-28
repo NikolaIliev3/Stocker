@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 
-from . import paths, portfolio, record, risk
+from . import forward, paths, portfolio, record, risk
 from .analysis import economy as economics
 from .analysis import peers as peer_table
 from .analysis.company import Analysis, analyse
@@ -538,22 +538,27 @@ class Service:
                 "asked_return": rates.ten_year + 0.045}
 
     def track_record(self) -> dict:
-        rows, fund = record.saved(self.store), self.fund()
+        rows, today = record.saved(self.store), self.today()
+        first_span = timedelta(days=min(record.SPANS.values()))
+        old = sorted({r["symbol"] for r in rows if r["day"] + first_span <= today})
+
+        def load(symbol: str) -> yahoo.History | None:
+            try:
+                return yahoo.history(symbol)
+            except StockerError:
+                return None  # The page says which ones have no price.
+        with ThreadPoolExecutor(8) as pool:
+            histories = dict(zip(old, pool.map(load, old), strict=True))
+        fund = self.fund() if old else None
         shown, results = [], []
-        histories: dict[str, yahoo.History | None] = {}
         for row in rows:
-            symbol = row["symbol"]
-            if symbol not in histories:
-                try:
-                    histories[symbol] = yahoo.history(symbol)
-                except StockerError:
-                    histories[symbol] = None
-            history = histories[symbol]
-            found = record.outcome(row, history, fund, self.today()) if history else {}
+            symbol, history = row["symbol"], histories.get(row["symbol"])
+            found = record.outcome(row, history, fund, today) if history else {}
             results.append((row["verdict"], found))
+            due = [m for m, days in record.SPANS.items() if row["day"] + timedelta(days=days) <= today]
             shown.append({"symbol": symbol, "day": row["day"].isoformat(), "verdict": row["verdict"],
                           "price": row["price"], "currency": row["currency"], "middle": row["middle"],
-                          "outcomes": found})
+                          "outcomes": found, "no_price": [m for m in due if m not in found]})
         archive = self.store.rows("SELECT kind, symbol, day, body FROM archive ORDER BY day DESC LIMIT 500")
         return {"ratings": shown[::-1], "summary": record.summarise(results), "archive": archive,
                 "past": _past_test(), "first": rows[0]["day"].isoformat() if rows else None}
@@ -586,6 +591,14 @@ class Service:
                         continue
                     self.store.run("INSERT INTO alerts (key, symbol, kind, made, params) VALUES (?,?,?,?,?)", key,
                                    symbol, what, now(), _json({**params, "currency": report["currency"]}))
+                    added += 1
+        next_round = forward.due(self.store)
+        if next_round and self.today() >= next_round:
+            with self.store.changes():
+                key = f"test:{next_round}"
+                if not self.store.rows("SELECT 1 FROM alerts WHERE key = ?", key):
+                    self.store.run("INSERT INTO alerts (key, symbol, kind, made, params) VALUES (?,?,?,?,?)", key, "",
+                                   "test_due", now(), "{}")
                     added += 1
         self.store.set("last_periods", seen)
         self.store.set("alerts_checked", now())

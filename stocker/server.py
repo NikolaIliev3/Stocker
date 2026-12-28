@@ -13,8 +13,9 @@ from datetime import datetime
 
 from flask import Flask, Response, g, jsonify, redirect, request, send_from_directory
 
-from . import __version__, claude_reader, paths, update
+from . import __version__, claude_code, claude_reader, paths, update
 from .errors import BadInput, StockerError
+from .forward import Forward
 from .service import Service, clean_symbol
 from .sources import sec, yahoo
 from .store import Store
@@ -34,6 +35,8 @@ def create(store: Store, service: Service | None = None, reader: claude_reader.R
     service = service or Service(store)
     reader = reader or claude_reader.Reader(store, service)
     app.extensions["stocker"] = {"key": key, "service": service, "reader": reader, "store": store}
+    test = Forward(store, service, reader)
+    app.extensions["stocker"]["test"] = test
 
     @app.before_request
     def guard():
@@ -98,8 +101,7 @@ def create(store: Store, service: Service | None = None, reader: claude_reader.R
         return {
             "language": store.setting("language", "en"), "theme": store.setting("theme", "system"),
             "currency": store.setting("currency", "USD"), "sec_contact": store.setting("sec_contact") or "",
-            "claude_limit": claude_reader.limit(store), "claude_spent": round(claude_reader.spent(store), 4),
-            "claude_key": bool(claude_reader.saved_key()), "version": __version__,
+            "version": __version__,
             "folder": str(paths.data_dir()), "moved": store.setting("old_data_moved"),
             "moved_seen": store.setting("moved_seen", False), "move_problem": store.setting("move_problem"),
         }
@@ -120,13 +122,6 @@ def create(store: Store, service: Service | None = None, reader: claude_reader.R
                 if value and ("@" not in value or " " in value or len(value) > 200 or not value.isascii()):
                     raise BadInput("bad_email", field=name)
                 sec.set_contact(value)
-            elif name == "claude_limit":
-                try:
-                    value = float(str(value).replace(",", "."))
-                except ValueError as error:
-                    raise BadInput("bad_entry", name, field=name) from error
-                if not 0 <= value <= 1000:
-                    raise BadInput("bad_entry", name, field=name)
             elif name == "moved_seen":
                 value = bool(value)
             else:
@@ -134,17 +129,14 @@ def create(store: Store, service: Service | None = None, reader: claude_reader.R
             store.set(name, value)
         return jsonify(settings())
 
-    @app.post("/api/claude-key")
-    def write_key():
-        given = str(body().get("key") or "").strip()
-        if given and not (given.isascii() and given.isprintable() and 20 <= len(given) <= 300):
-            raise BadInput("bad_key")
-        claude_reader.save_key(given or None)
-        return jsonify(settings())
+    @app.get("/api/claude")
+    def claude_status():
+        return jsonify(claude_code.status(fresh=request.args.get("fresh") == "1"))
 
-    @app.post("/api/claude-test")
-    def test_key():
-        return jsonify(model=claude_reader.test_key())
+    @app.post("/api/claude-window")
+    def claude_window():
+        claude_code.open_window()
+        return jsonify(ok=True)
 
     # Pages --------------------------------------------------------------------
 
@@ -212,6 +204,22 @@ def create(store: Store, service: Service | None = None, reader: claude_reader.R
     @app.get("/api/record")
     def track_record():
         return jsonify(service.track_record())
+
+    @app.get("/api/test")
+    def forward_test():
+        return jsonify(test.page())
+
+    @app.post("/api/test/<what>")
+    def forward_step(what: str):
+        if what == "begin":
+            test.begin()
+        elif what == "pause":
+            test.pause()
+        elif what == "list":
+            test.set_symbols(str(body().get("symbols") or ""))
+        else:
+            test.go_on(what, g.language)
+        return jsonify(test.page())
 
     # Alerts ---------------------------------------------------------------------
 

@@ -129,6 +129,17 @@ tr:last-child td,tr:last-child th{border-bottom:0}
 .more>p{margin-top:10px;max-width:48em}
 .search-label{display:block;max-width:460px;margin:18px 0 26px;font-weight:600}
 
+/* Forward test */
+.forward .buttons{margin-top:14px}.forward .fine{margin-top:8px}.forward>table{margin-top:22px}
+.forward progress{display:block;width:min(100%,460px);height:8px;margin:8px 0;accent-color:var(--petrol)}
+.views{margin-top:14px}.views th[scope=row]{min-width:170px}.views td:nth-child(2){white-space:nowrap}
+.views .chance{font:650 22px 'Sofia Sans Condensed';white-space:nowrap}.views .chance small{font:400 14px 'Sofia Sans'}
+.reasons{min-width:320px;max-width:46em;font-size:15.5px}.reasons ul{padding-left:18px}.reasons li{margin:5px 0}
+.reasons h4{font-size:15px;margin:10px 0 2px}.reasons h4.risk{color:var(--brick)}.reasons summary{cursor:pointer;color:var(--petrol)}
+.forward form{max-width:640px}.forward form label{display:block;font-weight:600;margin-top:12px}.forward textarea{width:100%}
+code.line{display:block;padding:9px 12px;margin:8px 0;background:var(--track);font-size:15px;overflow-x:auto;user-select:all}
+.connected{font-weight:650;color:var(--petrol)}
+
 /* Claude */
 .sheet{background:var(--sheet);padding:24px 28px}
 .claude{margin-top:0;font-size:15.5px}

@@ -28,7 +28,7 @@ On Linux or macOS: `python3 first_start.py`, then `env/bin/python Stocker.pyw`.
 | Companies | Is this a good business, is it safe, are its profits real, is it growing, and is the price sensible? |
 | Ideas | Which of about 2,900 companies pass the same checks and look cheap today? |
 | Economy | What do interest rates, prices, jobs and credit look like, and which industries feel it most? |
-| Track record | How did Stocker's own ratings turn out after 3, 6 and 12 months? |
+| Track record | How did Stocker's ratings and Claude's views turn out after 3, 6 and 12 months? |
 
 Every figure shows its source and date. When something is missing or old, the page says so.
 
@@ -38,21 +38,30 @@ Claude can write a reading of a company (the case for it, the case against it, w
 questions about it, and check a holding after new results. Claude cannot change a rating. Stocker compares the figures
 Claude quotes with its own and marks those that do not match.
 
-This needs a key from the [Claude Console](https://platform.claude.com/), pasted under Settings. It is paid by use,
-separately from a Claude subscription, and Stocker stops at the monthly limit you set. Everything else works without it.
+Claude runs through [Claude Code](https://code.claude.com/docs/en/setup), Anthropic's own program, on your own Claude
+subscription. There is no key and nothing extra to pay. It needs a paid plan such as Pro or Max, and it uses the same
+allowance as your chats. Settings shows how to install it and sign in. Stocker never sees your password, refuses to run
+through a paid key, and stops if Claude reports use beyond your plan. Everything else works without Claude.
+
+## The test
+
+Nobody can show on past years that Claude picks well, because it already knows how those years ended. So Stocker tests it
+forward. Every three months Stocker and Claude each say which companies on your list should do better than the S&P 500
+fund. What they said is saved with its date and cannot be changed, and Track record compares both with the fund after 3,
+6 and 12 months. The rules were written before the first view: [docs/forward-test.md](docs/forward-test.md).
 
 ## Your data
 
-What you enter stays in `.stocker` in your user folder. The key is kept in Windows' own password store. Stocker
-contacts these sites and no others:
+What you enter stays in `.stocker` in your user folder. Stocker contacts these sites and no others:
 
 | Site | For |
 |---|---|
 | sec.gov | Company reports |
 | finance.yahoo.com | Prices, company search, news, next report dates |
 | fred.stlouisfed.org | Interest rates and the economy |
-| api.anthropic.com | Claude, only when you ask for it |
 | github.com | New versions of Stocker, only when you look for one |
+
+When you ask Claude something, Stocker starts Claude Code, which contacts Anthropic and searches the web.
 
 The SEC gives the full text of reports only to programs that state a contact email. You can enter one under Settings.
 It is sent to sec.gov and nowhere else. Without it everything works except quotes from the reports.

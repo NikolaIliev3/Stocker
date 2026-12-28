@@ -3,6 +3,7 @@ import { api, day, explain, h, has, link, loadWords, measure, money, note, numbe
 import { line, smallRuler, strip } from './draw.js';
 import { symbolField } from './forms.js';
 import { headline } from './company.js';
+import { testSection } from './test.js';
 
 const QUESTIONS = ['business', 'debts', 'cash', 'growth', 'price'];
 const open = (symbol) => { location.hash = '#/company/' + encodeURIComponent(symbol); };
@@ -103,9 +104,10 @@ export async function recordPage(root, alive) {
   const known = Object.keys(r.summary).length > 0, past = r.past;
   const old = { prediction: 0, paper_trade: 0, alert: 0 }; r.archive.forEach((a) => { old[a.kind] += 1; });
   put(root, h('h1', {}, t(known ? 'record.title' : 'record.title_waiting')), h('p', { class: 'intro' }, r.first ? t('record.since', { day: day(r.first), n: r.ratings.length, count: r.ratings.length }) : t('record.empty')),
+    testSection(),
     known && [results(r.summary), h('p', { class: 'fine' }, t('record.how'))],
     past && h('section', {}, h('h2', {}, t('past.title')), h('p', {}, t(past.beats ? 'past.beats' : 'past.fails', { from: day(past.from, 'month'), to: day(past.to, 'month'), lead: percent(Math.abs(past.lead), 1) })), pastResults(past), h('p', {}, t('past.avoid', { attractive: percent(past.fell.attractive, 0), avoid: percent(past.fell.avoid, 0) })), h('ul', { class: 'data-notes' }, ['past.weights', 'past.rules', 'past.twice', 'past.survivors', 'past.costs'].map((k) => h('li', {}, t(k, { first: percent(past.first_lead, 2, true), lead: percent(past.lead, 2, true), companies: number(past.companies, 0), dates: number(past.dates, 0), cost: percent(past.cost, 2) }))))),
-    r.ratings.length > 0 && h('details', { class: 'more', open: r.ratings.length < 15 }, h('summary', {}, t('record.all', { n: r.ratings.length, count: r.ratings.length })), h('table', { class: 'plain-table' }, h('thead', {}, h('tr', {}, ['day', 'company', 'rating', 'price'].map((c) => h('th', {}, t('col.' + c))), [3, 6, 12].map((m) => h('th', {}, t('record.after', { n: m, count: m }))))), h('tbody', {}, r.ratings.map((x) => h('tr', {}, h('td', {}, day(x.day, 'short')), h('th', { scope: 'row' }, h('a', { href: '#/company/' + encodeURIComponent(x.symbol) }, x.symbol)), h('td', {}, t('verdict.' + x.verdict)), h('td', {}, money(x.price, x.currency)), [3, 6, 12].map((m) => h('td', {}, x.outcomes[m] ? percent(x.outcomes[m].ahead, 1, true) : t('record.not_yet')))))))),
+    r.ratings.length > 0 && h('details', { class: 'more', open: r.ratings.length < 15 }, h('summary', {}, t('record.all', { n: r.ratings.length, count: r.ratings.length })), h('table', { class: 'plain-table' }, h('thead', {}, h('tr', {}, ['day', 'company', 'rating', 'price'].map((c) => h('th', {}, t('col.' + c))), [3, 6, 12].map((m) => h('th', {}, t('record.after', { n: m, count: m }))))), h('tbody', {}, r.ratings.map((x) => h('tr', {}, h('td', {}, day(x.day, 'short')), h('th', { scope: 'row' }, h('a', { href: '#/company/' + encodeURIComponent(x.symbol) }, x.symbol)), h('td', {}, t('verdict.' + x.verdict)), h('td', {}, money(x.price, x.currency)), [3, 6, 12].map((m) => h('td', {}, x.outcomes[m] ? percent(x.outcomes[m].ahead, 1, true) : t(x.no_price.includes(m) ? 'record.no_price' : 'record.not_yet')))))))),
     r.archive.length > 0 && h('details', { class: 'more' }, h('summary', {}, t('record.archive')), h('p', {}, t('record.archive_why')), h('table', { class: 'plain-table' }, h('tbody', {}, r.archive.map((a) => { let b = {}; try { b = JSON.parse(a.body); } catch { /* shown as it is */ } return h('tr', {}, h('td', {}, day(a.day, 'short')), h('td', {}, t('archive.' + a.kind)), h('td', {}, a.symbol), h('td', {}, [b.action, b.strategy, b.status, b.message].filter(Boolean).join(', ')), h('td', {}, b.entry_price ? money(b.entry_price) : '')); })))));
 }
 
@@ -116,7 +118,7 @@ export async function alertsPage(root, alive) {
   const check = h('button', { class: 'plain', onclick: async () => { check.disabled = true; check.textContent = t('alerts.checking'); try { await api('alerts/check', { method: 'POST' }); } catch (error) { note(explain(error), 'bad'); } if (alive()) alertsPage(root, alive); } }, t('alerts.check'));
   const words = (x) => { const p = { ...x.params }; for (const k of ['price', 'limit']) if (k in p) p[k] = price(p[k], p.currency); if (p.period) p.period = day(p.period); if (p.reason) p.reason = t('reason.' + p.reason); return t('alert.' + x.kind, p); };
   put(root, h('h1', {}, a.unseen ? t('alerts.new', { n: a.unseen, count: a.unseen }) : t('alerts.none_new')), h('p', { class: 'intro' }, t('alerts.what')),
-    a.alerts.length > 0 && h('ul', { class: 'alerts' }, a.alerts.map((x) => h('li', { class: x.seen ? '' : 'new' }, h('a', { href: '#/company/' + encodeURIComponent(x.symbol) }, x.symbol), ' ', words(x), h('small', {}, day(x.made))))),
+    a.alerts.length > 0 && h('ul', { class: 'alerts' }, a.alerts.map((x) => h('li', { class: x.seen ? '' : 'new' }, x.symbol ? h('a', { href: '#/company/' + encodeURIComponent(x.symbol) }, x.symbol) : h('a', { href: '#/record' }, t('nav.record')), ' ', words(x), h('small', {}, day(x.made))))),
     h('div', { class: 'buttons' }, check), h('p', { class: 'fine' }, a.checked ? t('alerts.checked', { day: day(a.checked) }) : t('alerts.never')));
   if (a.unseen) { api('alerts/seen', { method: 'POST' }).then(() => document.dispatchEvent(new Event('seen'))).catch(() => {}); }
 }
@@ -128,10 +130,8 @@ export async function settingsPage(root, alive, restart) {
   Object.assign(state.settings, v);
   const save = async (change, quiet) => { try { Object.assign(state.settings, await api('settings', { body: change })); if (!quiet) note(t('settings.saved'), 'good'); return true; } catch (error) { note(explain(error), 'bad'); return false; } };
   const choice = (name, values, after) => h('fieldset', { class: 'choices' }, h('legend', {}, t('settings.' + name)), values.map((value) => h('label', {}, h('input', { type: 'radio', name, value, checked: v[name] === value, onchange: async () => { if (await save({ [name]: value }, true)) after(value); } }), h('span', {}, t(`settings.${name}.${value}`)))));
-  const contact = h('input', { type: 'email', value: v.sec_contact, autocomplete: 'off' }), key = h('input', { type: 'password', autocomplete: 'off', placeholder: v.claude_key ? t('settings.key_saved') : 'sk-ant-' }), most = h('input', { type: 'text', inputmode: 'decimal', value: String(v.claude_limit) });
-  const tested = h('p', { role: 'status' }), updates = h('p', { role: 'status' }), copied = h('p', { role: 'status' });
-  const test = async () => { tested.className = ''; tested.textContent = t('settings.testing'); try { tested.textContent = t('settings.key_works', { model: (await api('claude-test', { method: 'POST' })).model }); } catch (error) { tested.className = 'bad'; tested.textContent = explain(error); } };
-  const saveKey = async (value) => { try { Object.assign(state.settings, await api('claude-key', { body: { key: value } })); } catch (error) { tested.className = 'bad'; tested.textContent = explain(error); return; } await settingsPage(root, alive, restart); if (value) root.querySelector('#test-key').click(); };
+  const contact = h('input', { type: 'email', value: v.sec_contact, autocomplete: 'off' });
+  const claude = h('div', { class: 'connection' }), updates = h('p', { role: 'status' }), copied = h('p', { role: 'status' });
   const look = async () => {
     updates.className = ''; updates.textContent = t('settings.looking');
     try {
@@ -143,12 +143,27 @@ export async function settingsPage(root, alive, restart) {
   };
   put(root, h('h1', {}, t('nav.settings')),
     h('section', { class: 'settings' }, h('h2', {}, t('settings.look')), choice('language', ['en', 'bg'], async (value) => { await loadWords(value); restart(); }), choice('theme', ['system', 'light', 'dark'], restart), choice('currency', ['USD', 'EUR'], () => note(t('settings.saved'), 'good'))),
-    h('section', { class: 'settings' }, h('h2', {}, t('settings.claude')), h('p', {}, t('settings.claude_why')), h('ol', {}, ['1', '2', '3'].map((n) => h('li', {}, t('settings.step' + n), n === '1' ? [' ', link('https://platform.claude.com/', 'platform.claude.com')] : ''))),
-      h('form', { onsubmit: (e) => { e.preventDefault(); if (key.value.trim()) saveKey(key.value.trim()); else key.focus(); } }, h('label', {}, t('settings.key'), key), h('div', { class: 'buttons' }, h('button', { class: 'main' }, t('settings.save_key')), h('button', { type: 'button', id: 'test-key', class: 'plain', onclick: test }, t('settings.test')), v.claude_key && h('button', { type: 'button', class: 'plain', onclick: () => saveKey('') }, t('settings.remove_key')))), tested,
-      h('form', { onsubmit: (e) => { e.preventDefault(); save({ claude_limit: most.value }); } }, h('label', {}, t('settings.limit'), most), h('div', { class: 'buttons' }, h('button', { class: 'plain' }, t('settings.save')))), h('p', { class: 'fine' }, t('settings.spent', { spent: money(v.claude_spent, 'USD', 2), limit: money(v.claude_limit, 'USD', 2) }), ' ', t('settings.claude_data'))),
+    h('section', { class: 'settings' }, h('h2', {}, t('settings.claude')), h('p', {}, t('settings.claude_why')), claude, h('p', { class: 'fine' }, t('settings.no_charges')), h('p', { class: 'fine' }, t('settings.claude_data'))),
     h('section', { class: 'settings' }, h('h2', {}, t('settings.reports')), h('p', {}, t('settings.reports_why')), h('form', { novalidate: true, onsubmit: (e) => { e.preventDefault(); save({ sec_contact: contact.value }); } }, h('label', {}, t('settings.email'), contact), h('div', { class: 'buttons' }, h('button', { class: 'plain' }, t('settings.save'))))),
     h('section', { class: 'settings' }, h('h2', {}, t('settings.data')), h('p', {}, t('settings.folder', { folder: v.folder })), h('div', { class: 'buttons' }, h('button', { class: 'plain', onclick: async () => { try { copied.className = ''; copied.textContent = t('settings.copied', { path: (await api('backup', { method: 'POST' })).path }); } catch (error) { copied.className = 'bad'; copied.textContent = explain(error); } } }, t('settings.backup')), h('a', { class: 'plain button', href: '/api/transactions.csv', download: 'stocker-transactions.csv' }, t('portfolio.export'))), copied),
     h('section', { class: 'settings' }, h('h2', {}, t('settings.version', { version: v.version })), h('div', { class: 'buttons' }, h('button', { class: 'plain', onclick: look }, t('settings.look_updates'))), updates, h('p', { class: 'fine' }, t('settings.advice'))));
+  connection(claude);
+}
+
+const INSTALL = 'irm https://claude.ai/install.ps1 | iex';
+
+/** Whether Claude Code is there and signed in with a subscription, and what to do when it is not. */
+async function connection(box, fresh = false) {
+  put(box, h('p', { class: 'loading', role: 'status' }, t('settings.claude_checking')));
+  let found;
+  try { found = (await api('claude' + (fresh ? '?fresh=1' : ''))).state; } catch (error) { put(box, problem(error, () => connection(box, true))); return; }
+  const again = h('button', { class: 'plain', onclick: () => connection(box, true) }, t('settings.check_again'));
+  const window = h('button', { class: found === 'ready' ? 'plain' : 'main', onclick: async () => { try { await api('claude-window', { method: 'POST' }); } catch (error) { note(explain(error), 'bad'); } } }, t('settings.open_claude'));
+  const copy = h('button', { class: 'main', onclick: async () => { try { await navigator.clipboard.writeText(INSTALL); copy.textContent = t('settings.copied_line'); } catch { getSelection().selectAllChildren(box.querySelector('code')); } } }, t('settings.copy'));
+  put(box, h('p', { class: found === 'ready' ? 'connected' : 'mark', role: 'status' }, t('settings.claude_state.' + found)),
+    found === 'missing' && [h('ol', {}, h('li', {}, t('settings.install_1'), h('code', { class: 'line' }, INSTALL)), h('li', {}, t('settings.install_2'))), h('div', { class: 'buttons' }, copy, again)],
+    (found === 'signed_out' || found === 'paid_key') && h('ol', {}, ['1', '2', '3'].map((n) => h('li', {}, t('settings.sign_in_' + n)))),
+    found !== 'missing' && h('div', { class: 'buttons' }, window, again));
 }
 
 export { headline };

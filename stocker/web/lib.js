@@ -89,6 +89,9 @@ export function day(text, length = 'long') {
   return new Intl.DateTimeFormat(place(), shape).format(when);
 }
 
+/** A date with the time of day, on this computer's clock. */
+export const moment = (text) => new Intl.DateTimeFormat(place(), { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(text));
+
 /** Dollars from the portfolio in the money the user chose. */
 export const mine = (dollars, currency, digits) => dollars === null || dollars === undefined ? t('unknown') : money(dollars * currency.rate, currency.code, digits);
 
@@ -136,7 +139,8 @@ export function explain(error) {
   if (!(error instanceof Failure)) { console.error(error); return t('error.failed'); }
   const params = { ...error.params };
   if (params.price && params.currency) { params.price = money(params.price, params.currency); params.market = money(params.market, params.currency); }
-  if ('limit' in params) { params.limit = money(params.limit); params.spent = money(params.spent); }
+  if (params.time) params.time = moment(params.time);
+  if (/^\d{4}-\d\d-\d\d$/.test(params.day || '')) params.day = day(params.day);
   if ('short' in params) params.short = money(params.short);
   if ('held' in params) params.held = number(params.held, 4);
   if (error.code === 'bad_entry') return t('error.bad_entry', { field: has('field.' + params.field) ? t('field.' + params.field) : params.field });

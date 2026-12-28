@@ -10,8 +10,7 @@ from pathlib import Path
 
 from . import paths
 
-VERSION = 1
-SCHEMA = """
+FIRST = """
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE transactions (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('buy','sell','dividend','deposit','withdrawal')),
@@ -34,6 +33,16 @@ CREATE TABLE alerts (key TEXT PRIMARY KEY, symbol TEXT NOT NULL, kind TEXT NOT N
 CREATE TABLE archive (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, symbol TEXT NOT NULL, day TEXT NOT NULL,
     body TEXT NOT NULL);
 """
+FORWARD_TEST = """
+CREATE TABLE rounds (id INTEGER PRIMARY KEY, day TEXT NOT NULL, symbols TEXT NOT NULL);
+CREATE TABLE views (id INTEGER PRIMARY KEY, round INTEGER NOT NULL REFERENCES rounds (id), symbol TEXT NOT NULL,
+    side TEXT NOT NULL CHECK (side IN ('stocker','claude')), day TEXT NOT NULL, made TEXT NOT NULL, price REAL NOT NULL,
+    verdict TEXT NOT NULL, chance INTEGER, body TEXT NOT NULL, UNIQUE (round, symbol, side));
+""" + "".join(
+    f"CREATE TRIGGER {table}_no_{what} BEFORE {what} ON {table} BEGIN SELECT RAISE(ABORT, 'kept as it was'); END;\n"
+    for table in ("rounds", "views") for what in ("update", "delete"))
+STEPS = (FIRST, FORWARD_TEST)  # Each one takes the file from one format to the next.
+VERSION = len(STEPS)
 
 
 def now() -> str:
@@ -48,14 +57,15 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         found = self._db.execute("PRAGMA user_version").fetchone()[0]
-        if found == 0:
-            with self.changes() as db:
-                for statement in SCHEMA.split(";\n"):
-                    if statement.strip():
-                        db.execute(statement)
-                db.execute(f"PRAGMA user_version = {VERSION}")
-        elif found > VERSION:
+        if found > VERSION:
             raise RuntimeError(f"{self.path} was written by a newer Stocker (format {found})")
+        if found < VERSION:
+            with self.changes() as db:
+                for step in STEPS[found:]:
+                    for statement in step.split(";\n"):
+                        if statement.strip():
+                            db.execute(statement)
+                db.execute(f"PRAGMA user_version = {VERSION}")
 
     @contextmanager
     def changes(self):

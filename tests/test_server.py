@@ -4,7 +4,7 @@ import zipfile
 
 import pytest
 
-from stocker import claude_reader
+from stocker import claude_code
 
 
 def test_only_the_window_with_the_key(web):
@@ -32,7 +32,7 @@ def test_no_outside_content(web):
 
 
 @pytest.mark.parametrize("sent, code", [
-    ({"language": "de"}, "bad_entry"), ({"claude_limit": "-1"}, "bad_entry"), ({"claude_limit": "nan"}, "bad_entry"),
+    ({"language": "de"}, "bad_entry"), ({"claude_limit": "5"}, "bad_entry"), ({"claude_key": "x"}, "bad_entry"),
     ({"sec_contact": "no at"}, "bad_email"), ({"other": 1}, "bad_entry"), ({"language": ["en"]}, "bad_entry"),
 ])
 def test_bad_settings(web, sent, code):
@@ -82,14 +82,14 @@ def test_copy_of_the_data_opens(web, tmp_path):
     copy.close()
 
 
-def test_key_is_never_sent_back(web, monkeypatch):
-    kept = {}
-    monkeypatch.setattr(claude_reader.keyring, "set_password", lambda s, a, k: kept.update(key=k))
-    monkeypatch.setattr(claude_reader.keyring, "get_password", lambda s, a: kept.get("key"))
-    answer = web.send("/api/claude-key", {"key": "sk-ant-" + "x" * 30})
-    assert answer.get_json()["claude_key"] is True and b"sk-ant" not in answer.data
-    assert b"sk-ant" not in web.get("/api/settings").data
-    assert web.send("/api/claude-key", {"key": "short"}).status_code == 400
+def test_claude_connection(web, monkeypatch):
+    asked = []
+    monkeypatch.setattr(claude_code, "status", lambda fresh=False: asked.append(fresh) or {"state": "signed_out"})
+    assert web.get("/api/claude").get_json() == {"state": "signed_out"} and web.get("/api/claude?fresh=1").status_code == 200
+    assert asked == [False, True]
+    monkeypatch.setattr(claude_code, "command", lambda: None)
+    answer = web.send("/api/claude-window")
+    assert answer.status_code == 503 and answer.get_json()["error"]["code"] == "claude_not_installed"
 
 
 # Updates --------------------------------------------------------------------------------

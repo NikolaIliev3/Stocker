@@ -1,5 +1,5 @@
 // One company: the verdict, the price ruler, the five questions and Claude's reading.
-import { api, big, day, explain, h, has, lang, link, measure, money, note, number, percent, price, problem, put, state, t } from './lib.js';
+import { api, big, day, explain, Failure, h, has, lang, link, measure, money, note, number, percent, price, problem, put, t } from './lib.js';
 import { line, pairs, ruler, strip } from './draw.js';
 import { recordTrade } from './forms.js';
 
@@ -58,7 +58,7 @@ function figure(fact) {
   return share ? money(fact.value, currency) : big(fact.value, currency);
 }
 
-function point(p, figures) {
+export function point(p, figures) {
   const text = p.text.split(/(\{\{\s*[a-z0-9_]+\s*\}\})/).map((piece) => {
     const name = /^\{\{\s*([a-z0-9_]+)\s*\}\}$/.exec(piece);
     if (!name) return piece;
@@ -88,8 +88,9 @@ const shownAnswer = (row) => h('details', { class: 'asked' }, h('summary', {}, r
 
 function claudePanel(c, reload, held) {
   const box = h('section', { class: 'sheet claude' });
+  let ready = true;
   const draw = () => {
-    const { reading, check, questions } = c.claude, ready = state.settings.claude_key;
+    const { reading, check, questions } = c.claude;
     const status = h('div', { class: 'status', role: 'status' });
     const ask = async (body) => {
       box.querySelectorAll('button, textarea, input').forEach((b) => { b.disabled = true; });
@@ -97,7 +98,7 @@ function claudePanel(c, reload, held) {
         const { job } = await api(`claude/${encodeURIComponent(c.symbol)}`, { body });
         for (;;) {
           const now = await api(`claude/jobs/${job}`);
-          if (now.state === 'failed') throw Object.assign(new Error('x'), { job: now.error });
+          if (now.state === 'failed') throw new Failure(now.error);
           if (now.state === 'done') break;
           status.textContent = t('claude.state.' + now.state);
           await new Promise((done) => setTimeout(done, 1200));
@@ -106,10 +107,8 @@ function claudePanel(c, reload, held) {
         c.claude = (await api(`company/${encodeURIComponent(c.symbol)}`)).claude;
         draw();
       } catch (error) {
-        const shown = error.job ? { code: error.job.code, params: error.job.params } : error;
         box.querySelectorAll('button, textarea, input').forEach((b) => { b.disabled = false; });
-        const text = error.job ? (has('error.' + shown.code) ? t('error.' + shown.code, { ...shown.params, limit: money(shown.params.limit || 0), spent: money(shown.params.spent || 0) }) : t('error.claude_failed')) : explain(error);
-        put(status, h('p', { class: 'bad' }, text), h('p', { class: 'fine' }, t('claude.rest_works')));
+        put(status, h('p', { class: 'bad' }, explain(error)), h('p', { class: 'fine' }, t('claude.rest_works')));
       }
     };
     const old = reading && reading.period_end < c.period_end;
@@ -128,6 +127,8 @@ function claudePanel(c, reload, held) {
         words, held && h('label', { class: 'tick-box' }, share, t('claude.share_holding')), h('button', { class: 'plain' }, t('claude.ask'))) : '');
   };
   draw();
+  // Asking Claude Code who is signed in takes a moment, so the panel does not wait for it.
+  api('claude').then((found) => { if (found.state !== 'ready') { ready = false; draw(); } }).catch(() => {});
   return box;
 }
 

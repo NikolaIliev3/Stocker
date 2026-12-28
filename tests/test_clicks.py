@@ -3,7 +3,6 @@
 Needs the ``playwright`` package and a Chromium or Edge browser. Without them
 these tests are skipped and named as skipped.
 """
-import json
 import os
 import re
 import threading
@@ -15,7 +14,7 @@ from conftest import World  # noqa: F401 - the stand-in sources come from there
 playwright = pytest.importorskip("playwright.sync_api")
 from werkzeug.serving import make_server  # noqa: E402
 
-from stocker import claude_reader, server, update  # noqa: E402
+from stocker import claude_code, claude_reader, forward, server, update  # noqa: E402
 
 PAGES = ["portfolio", "companies", "ideas", "economy", "record", "alerts", "settings", "company/GOOD", "compare/GOOD,BIG",
          "company/NOPE"]
@@ -37,36 +36,27 @@ def browser():
         pytest.skip("no browser")
 
 
-class Reader(claude_reader.Reader):
-    """Gives the same reading at once, without Claude."""
-
-    def _ask(self, job, language, question, holding):
-        point = [{"text": "Earns {{return_on_capital}} and 77% more.", "source": None, "flags": []}]
-        content = {"answer": point, "not_known": point} if job.kind == "question" else {
-            "summary": {**point[0]}, "case_for": point, "case_against": point, "would_change": point, "doubts": point,
-            "next_dates": [{"date": "2026-07-28", **point[0]}], "changed": point, "still_true": point, "case_state": "holds"}
-        page = self.service.company(job.symbol)
-        body = {"content": content, "figures": claude_reader.facts(page), "reports": [], "report_problem": "sec_contact_needed"}
-        number = self.store.run(
-            "INSERT INTO readings (symbol, kind, language, period_end, made, question, body) VALUES (?,?,?,?,?,?,?)",
-            job.symbol, job.kind, language, page["period_end"], "2026-06-30T10:00:00+00:00", question, json.dumps(body))
-        return {"id": number}
+def answer(rules, text, schema, tell):
+    """Gives the same answer at once, without Claude."""
+    point = [{"text": "Earns {{return_on_capital}} and 77% more.", "source": None}]
+    parts = {"summary": point[0]["text"], "case_state": "holds", "chance": 62 if "(GOOD)" in text else 41,
+             "next_dates": [{"date": "2026-07-28", **point[0]}]}
+    return claude_code.Answer({name: parts.get(name, point) for name in schema["required"]}, "claude-opus-5-6")
 
 
 @pytest.fixture
 def window(world, store, browser, monkeypatch):
     """The real pages on the real server, with stand-in sources."""
-    kept = {"key": "sk-ant-" + "x" * 30}
-    monkeypatch.setattr(claude_reader.keyring, "get_password", lambda *_: kept.get("key"))
-    monkeypatch.setattr(claude_reader.keyring, "set_password", lambda s, a, k: kept.update(key=k))
-    monkeypatch.setattr(claude_reader.keyring, "delete_password", lambda *_: kept.pop("key", None))
-    monkeypatch.setattr(claude_reader, "test_key", lambda: "Claude")
+    world.claude = "ready"
+    monkeypatch.setattr(claude_code, "status", lambda fresh=False: {"state": world.claude})
+    monkeypatch.setattr(claude_code, "open_window", lambda: None)
+    world.store.set("test_list", ["GOOD", "BIG"])
     monkeypatch.setattr(update, "look", lambda: {"current": "3.0.0", "newest": "3.1.0", "managed_by_git": False})
     monkeypatch.setattr(update, "install", lambda: {"installed": "3.1.0"})
     price = world.shares["GOOD"].close_on(date(2025, 1, 2))
     world.service.add_transaction({"kind": "buy", "symbol": "GOOD", "day": "2025-01-02", "shares": "10", "price": price})
     world.service.watch("BIG", True)
-    web = make_server("127.0.0.1", 0, server.create(store, service=world.service, reader=Reader(store, world.service), key="k"),
+    web = make_server("127.0.0.1", 0, server.create(store, service=world.service, reader=claude_reader.Reader(store, world.service, answer, lambda: None), key="k"),
                       threaded=True)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{web.server_port}/"
@@ -192,6 +182,46 @@ def test_reading_question_and_check(window):
     panel.locator("form button").click()
     panel.locator("details.asked").wait_for()
     assert "What do they sell?" in panel.inner_text() and window.problems == []
+
+
+def test_a_round_of_the_forward_test(window, monkeypatch):
+    monkeypatch.setattr(forward, "SMALLEST", 1)
+    window.go("record")
+    box = window.locator("section.forward")
+    box.get_by_text("Start the first round").click()
+    box.get_by_text("Ask Claude about 2 companies").click()
+    box.locator("details.round > summary").click()
+    box.locator(".chance").first.wait_for()
+    window.wait_for_function("() => document.querySelectorAll('.forward .chance').length === 2")
+    assert [t.split()[0] for t in box.locator(".chance").all_inner_texts()] == ["62%", "41%"]
+    box.locator(".reasons summary").first.click()
+    assert box.locator(".reasons b.figure").first.is_visible() and "next round can start" in box.inner_text()
+    box.locator("form").evaluate("e => { e.closest('details').open = true; }")
+    box.locator("textarea").fill("GOOD NOPE")
+    box.locator("form button").click()
+    window.wait_for_function("() => document.querySelector('.forward form [role=alert]').textContent.includes('NOPE')")
+    box.locator("textarea").fill("GOOD")
+    box.locator("form button").click()
+    box.get_by_text("The list: 1 company").wait_for()
+    assert window.problems == [] and raw(window) == []
+
+
+@pytest.mark.parametrize("language", ["en", "bg"])
+@pytest.mark.parametrize("state", ["missing", "signed_out", "paid_key", "broken"])
+def test_claude_that_is_not_connected_is_explained(window, state, language):
+    window.world.claude = state
+    set_language(window, language)
+    window.go("settings")
+    box = window.locator(".connection")
+    box.locator("p.mark").wait_for()
+    assert box.locator("code").count() == (state == "missing") and raw(window) == []
+    window.world.claude = "ready"
+    box.locator("button").last.click()
+    box.locator("p.connected").wait_for()
+    window.world.claude = state
+    window.go("company/GOOD")
+    window.locator("section.claude a[href='#/settings']").wait_for()
+    assert window.problems == []
 
 
 def test_settings_are_kept(window):

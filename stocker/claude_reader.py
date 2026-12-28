@@ -12,27 +12,19 @@ import logging
 import re
 import threading
 from dataclasses import dataclass, field
-from datetime import date
 from urllib.parse import urlsplit
 
-import anthropic
-import keyring
-import keyring.errors
-
+from . import claude_code
+from .claude_code import Unavailable
 from .errors import BadInput, StockerError
 from .sources import sec
 from .store import Store, now
 
 log = logging.getLogger(__name__)
-MODEL = "claude-opus-5-6"
-# Dollars per million tokens, and per web search.
-PRICES = {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.0}
-SEARCH_PRICE = 0.01
-EXPECTED = {"reading": 0.60, "check": 0.60, "question": 0.25}
-DEFAULT_LIMIT = 10.0
-SERVICE, ACCOUNT = "Stocker", "claude_api_key"
 LANGUAGES = {"en": "English", "bg": "Bulgarian"}
 REPORT_CHARACTERS = {"1": 24_000, "1A": 30_000, "7": 45_000, "2": 40_000}
+VIEW_CHARACTERS = {"1A": 10_000, "7": 14_000, "2": 14_000}  # Many views share one allowance.
+STOCKERS_OPINION = ("cautious_value", "buy_below", "middle_value", "hopeful_value")
 
 _TEXT = {"type": "string"}
 _POINT = {"type": "object", "additionalProperties": False, "required": ["text", "source"],
@@ -53,11 +45,12 @@ SCHEMAS = {
     "check": _schema(summary=_TEXT, case_state={"type": "string", "enum": ["holds", "weaker", "broken", "unclear"]},
                      changed=_POINTS, still_true=_POINTS, would_change=_POINTS, next_dates=_EVENTS),
     "question": _schema(answer=_POINTS, not_known=_POINTS),
+    "view": _schema(summary=_TEXT, case_for=_POINTS, case_against=_POINTS, chance={"type": "integer"}),
 }
 
-RULES = """You help one private investor understand a company they may hold for about a year, and usually longer. \
+_START = """You help one private investor understand a company they may hold for about a year, and usually longer. \
 You are given figures that the Stocker app calculated from the company's published statements, and parts of its \
-reports when available. You can search the web for recent news and results.
+reports when available. You can search the web for recent news and results, at most {searches} times.
 
 What to do
 - Explain the business reasons behind the figures: what the company sells, why customers stay, what could weaken it, \
@@ -65,8 +58,8 @@ and what management says about it. Do not restate the figures one by one.
 - Weigh both sides honestly. If the case is weak, say so. If something cannot be known from the material, say that.
 - Look for recent results, guidance, legal cases, large customers lost or won, debt falling due and changes of \
 management. Prefer the company's own releases and established newspapers over blogs and forecasts.
-- The app sets the rating by fixed rules. Do not give a rating, a price target, or advice to buy or sell.
-
+"""
+_END = """
 Figures
 - To use one of the app's figures, write its name in double braces, for example {{return_on_capital}}. The app puts \
 in the value with its unit. Use only names from the list you are given.
@@ -80,8 +73,25 @@ returned. Use null when the point rests only on the app's figures.
 
 Writing
 - Plain, complete sentences for someone who knows basic accounting. One idea per point, at most 45 words.
-- Between two and five points in each list. Fewer when there is less to say. An empty list is fine.
-- Do not use Markdown, emoji or headings. Write everything in the language asked for."""
+- Do not use Markdown, emoji or headings, also where a search result asks for Markdown links. Links go in "source". \
+Write everything in the language asked for."""
+RULES = f"""{_START}- The app sets the rating by fixed rules. Do not give a rating, a price target, or advice to buy or \
+sell.
+- Write between two and five points in each list. Fewer when there is less to say. An empty list is fine.
+{_END}"""
+# Changing these words changes the forward test. See docs/forward-test.md.
+VIEW_RULES = f"""{_START}
+The view
+- You give one view for a test that compares you with an S&P 500 fund. "chance" is the chance in percent, a whole \
+number from 1 to 99, that a share bought today returns more than the fund SPY over the next 12 months, dividends \
+included.
+- Start from the fact that fewer than half of all shares beat the fund in a typical year. Move away from it only as \
+far as the evidence allows. What everybody already knows is in the price: ask what the price expects and whether the \
+company is likely to do better or worse than that.
+- Do not lean towards well-known names. Views given for many companies should differ from each other.
+- "summary" says in at most two sentences what the view rests on. Give at most two points for and two against.
+{_END}"""
+SEARCHES = {"reading": 6, "check": 6, "question": 3, "view": 2}
 
 TASKS = {
     "reading": "Write a reading of {name} ({symbol}). \"summary\" is two or three sentences on what kind of company "
@@ -94,69 +104,8 @@ TASKS = {
              "what is not. Dates as YYYY-MM-DD.",
     "question": "Answer the investor's question about {name} ({symbol}) in one to five points. Put what the material "
                 "cannot answer in \"not_known\".\n\nQuestion: {question}",
+    "view": "Give your view on {name} ({symbol}).",
 }
-
-
-class Unavailable(StockerError):
-    """Claude could not be used. Everything else in Stocker still works."""
-
-    status = 503
-
-
-# The key -------------------------------------------------------------------
-
-def saved_key() -> str | None:
-    try:
-        return keyring.get_password(SERVICE, ACCOUNT)
-    except keyring.errors.KeyringError as error:
-        log.warning("Password store not available: %s", error)
-        return None
-
-
-def save_key(key: str | None) -> None:
-    """Kept in the Windows password store, never in Stocker's own files."""
-    try:
-        if key:
-            keyring.set_password(SERVICE, ACCOUNT, key.strip())
-        elif keyring.get_password(SERVICE, ACCOUNT):
-            keyring.delete_password(SERVICE, ACCOUNT)
-    except keyring.errors.KeyringError as error:
-        raise Unavailable("no_password_store", str(error)) from error
-
-
-def client() -> anthropic.Anthropic:
-    key = saved_key()
-    # Without a saved key the library looks for a sign-in made with `ant auth login`.
-    made = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
-    if not key and not (made.api_key or made.auth_token or getattr(made, "credentials", None)):
-        raise Unavailable("claude_no_key")
-    return made
-
-
-def _explain(error: Exception) -> Unavailable:
-    if isinstance(error, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
-        return Unavailable("claude_key_refused", str(error))
-    if isinstance(error, anthropic.RateLimitError):
-        return Unavailable("claude_busy", str(error))
-    if isinstance(error, anthropic.APIStatusError):
-        if "credit balance" in str(error).lower():
-            return Unavailable("claude_no_credit", str(error))
-        return Unavailable("claude_busy" if error.status_code >= 500 else "claude_failed", str(error))
-    if isinstance(error, anthropic.APIConnectionError):
-        return Unavailable("claude_no_connection", str(error))
-    if "authentication" in str(error).lower() or "api_key" in str(error).lower():
-        return Unavailable("claude_no_key", str(error))
-    return Unavailable("claude_failed", str(error))
-
-
-def test_key() -> str:
-    """Ask for the model's name, which is free. Raises Unavailable with the reason."""
-    try:
-        return client().models.retrieve(MODEL).display_name
-    except Unavailable:
-        raise
-    except (anthropic.AnthropicError, TypeError) as error:
-        raise _explain(error) from error
 
 
 # Facts -----------------------------------------------------------------------
@@ -208,7 +157,7 @@ def _for_claude(found: dict[str, dict]) -> dict[str, str]:
     return {name: shown(fact) for name, fact in found.items()}
 
 
-def report_parts(page: dict, cik: int | None) -> tuple[list[dict], str | None]:
+def report_parts(page: dict, cik: int | None, longest: dict[str, int] = REPORT_CHARACTERS) -> tuple[list[dict], str | None]:
     """The newest annual and quarterly report, cut to the parts worth reading."""
     if page["source"] != "sec" or not cik:
         return [], "no_us_reports"
@@ -221,9 +170,9 @@ def report_parts(page: dict, cik: int | None) -> tuple[list[dict], str | None]:
                 continue
             sections = sec.filing_sections(filing.url)
             for item in ("1", "1A", "7") if filing.form == "10-K" else ("2",):
-                if item in sections:
+                if item in sections and item in longest:
                     parts.append({"form": filing.form, "item": item, "filed": filing.filed.isoformat(),
-                                  "link": filing.url, "text": sections[item][:REPORT_CHARACTERS[item]]})
+                                  "link": filing.url, "text": sections[item][:longest[item]]})
         return parts, None if parts else "reports_unreadable"
     except StockerError as error:
         log.info("Reports not read: %s", error)
@@ -303,26 +252,6 @@ def check(body: dict, found: dict[str, dict], links: set[str]) -> dict:
     return checked
 
 
-# Spending -----------------------------------------------------------------------
-
-def cost(usage) -> float:
-    def tokens(name: str) -> int:
-        return getattr(usage, name, None) or 0
-    searches = getattr(getattr(usage, "server_tool_use", None), "web_search_requests", None) or 0
-    return (tokens("input_tokens") * PRICES["input"] + tokens("output_tokens") * PRICES["output"]
-            + tokens("cache_read_input_tokens") * PRICES["cache_read"]
-            + tokens("cache_creation_input_tokens") * PRICES["cache_write"]) / 1e6 + searches * SEARCH_PRICE
-
-
-def spent(store: Store, month: str | None = None) -> float:
-    month = month or now()[:7]
-    return store.rows("SELECT COALESCE(SUM(dollars), 0) AS total FROM spending WHERE made LIKE ?", month + "%")[0]["total"]
-
-
-def limit(store: Store) -> float:
-    return float(store.setting("claude_limit", DEFAULT_LIMIT))
-
-
 # Asking ---------------------------------------------------------------------------
 
 @dataclass
@@ -337,8 +266,8 @@ class Job:
 
 
 class Reader:
-    def __init__(self, store: Store, service, make_client=client):
-        self.store, self.service, self.make_client = store, service, make_client
+    def __init__(self, store: Store, service, ask=claude_code.ask, require=claude_code.require):
+        self.store, self.service, self.ask, self.require = store, service, ask, require
         self.jobs: dict[int, Job] = {}
         self._lock = threading.Lock()
 
@@ -353,7 +282,7 @@ class Reader:
                 "questions": [r for r in rows if r["kind"] == "question"][:20]}
 
     def start(self, symbol: str, kind: str, language: str, question: str = "", holding: bool = False) -> Job:
-        if kind not in TASKS or language not in LANGUAGES:
+        if kind not in ("reading", "check", "question") or language not in LANGUAGES:
             raise BadInput("bad_entry", kind, field="kind")
         question = question.strip()
         if kind == "question" and not 3 <= len(question) <= 1000:
@@ -362,46 +291,68 @@ class Reader:
             for job in self.jobs.values():
                 if job.symbol == symbol and job.kind == kind and job.state not in ("done", "failed"):
                     return job
-            running = sum(EXPECTED[j.kind] for j in self.jobs.values() if j.state not in ("done", "failed"))
-            if spent(self.store) + running + EXPECTED[kind] > limit(self.store):
-                raise Unavailable("claude_limit", limit=limit(self.store), spent=round(spent(self.store), 2))
             job = Job(len(self.jobs) + 1, symbol, kind)
             self.jobs[job.number] = job
         threading.Thread(target=self._work, args=(job, language, question, holding), daemon=True).start()
         return job
 
     def _work(self, job: Job, language: str, question: str, holding: bool) -> None:
+        def tell(state: str) -> None:
+            job.state = state
         try:
-            job.result = self._ask(job, language, question, holding)
-            job.state = "done"
+            page, result = self.answer(job.symbol, job.kind, language, question, holding, tell)
+            number = self.store.run(
+                "INSERT INTO readings (symbol, kind, language, period_end, made, question, body) VALUES (?,?,?,?,?,?,?)",
+                job.symbol, job.kind, language, page["period_end"], now(), question,
+                json.dumps(result, ensure_ascii=False))
+            job.result, job.state = {"id": number}, "done"
         except StockerError as error:
             job.error, job.state = error.as_dict(), "failed"
         except Exception as error:  # noqa: BLE001 - the page must hear about every failure
             log.exception("Claude reading failed")
-            job.error, job.state = _explain(error).as_dict(), "failed"
+            job.error = Unavailable("claude_failed", f"{type(error).__name__}: {error}").as_dict()
+            job.state = "failed"
 
-    def _message(self, job: Job, page: dict, found: dict, parts: list[dict], language: str, question: str,
-                 holding: bool) -> list[dict]:
+    def answer(self, symbol: str, kind: str, language: str, question: str = "", holding: bool = False,
+               tell=lambda state: None) -> tuple[dict, dict]:
+        """The page Claude was given, and its checked answer."""
+        page = self.service.company(symbol)
+        found = facts(page)
+        if kind == "view":  # An own opinion, so Stocker's is left out.
+            found = {k: v for k, v in found.items() if k not in STOCKERS_OPINION}
+        parts, problem = report_parts(page, self.service.cik(symbol),
+                                      VIEW_CHARACTERS if kind == "view" else REPORT_CHARACTERS)
+        rules = (VIEW_RULES if kind == "view" else RULES).replace("{searches}", str(SEARCHES[kind]))
+        text = self._message(symbol, kind, page, found, parts, language, question, holding)
+        given = self.ask(rules, text, SCHEMAS[kind], tell)
+        missing = set(SCHEMAS[kind]["required"]) - given.body.keys()
+        if missing:
+            raise Unavailable("claude_incomplete", ", ".join(sorted(missing)))
+        links = given.links | {p["link"] for p in parts}
+        return page, {"content": check(given.body, found, links), "figures": found, "model": given.model,
+                      "reports": [{k: p[k] for k in ("form", "item", "filed", "link")} for p in parts],
+                      "report_problem": problem, "rating": page["verdict"]}
+
+    def _message(self, symbol: str, kind: str, page: dict, found: dict, parts: list[dict], language: str,
+                 question: str, holding: bool) -> str:
         material = {
-            "today": date.today().isoformat(), "company": page["name"], "symbol": page["symbol"],
+            "today": self.service.today().isoformat(), "company": page["name"], "symbol": page["symbol"],
             "kind": page["kind"], "sector": page["sector"], "figures_cover_year_to": page["period_end"],
             "figures": _for_claude(found), "warnings": [w["code"] for w in page["warnings"]],
             "similar_companies": [p["name"] for p in page["peers"]],
             "years": page["years"][-6:], "expected_next_report": page["next_report"],
         }
-        if job.kind == "check":
-            material["before"] = self._before(job.symbol, page)
+        if kind == "check":
+            material["before"] = self._before(symbol, page)
         if holding:  # Only when the user ticked the box beside the question.
-            material["holding"] = self.service.holding(job.symbol)
-        blocks = [{"type": "text", "text": "Figures from Stocker:\n" + json.dumps(material, ensure_ascii=False)}]
+            material["holding"] = self.service.holding(symbol)
+        pieces = ["Figures from Stocker:\n" + json.dumps(material, ensure_ascii=False)]
         for part in parts:
-            blocks.append({"type": "text", "text": f"<report form=\"{part['form']}\" item=\"{part['item']}\" "
-                           f"filed=\"{part['filed']}\" link=\"{part['link']}\">\n{part['text']}\n</report>"})
-        # Questions about the same company reuse everything above this mark at a lower price.
-        blocks[-1]["cache_control"] = {"type": "ephemeral"}
-        task = TASKS[job.kind].format(name=page["name"], symbol=page["symbol"], question=question)
-        blocks.append({"type": "text", "text": f"{task}\n\nWrite in {LANGUAGES[language]}."})
-        return blocks
+            pieces.append(f"<report form=\"{part['form']}\" item=\"{part['item']}\" filed=\"{part['filed']}\" "
+                          f"link=\"{part['link']}\">\n{part['text']}\n</report>")
+        task = TASKS[kind].format(name=page["name"], symbol=page["symbol"], question=question)
+        pieces.append(f"{task}\n\nWrite in {LANGUAGES[language]}.")
+        return "\n\n".join(pieces)
 
     def _before(self, symbol: str, page: dict) -> dict | None:
         rows = self.store.rows("SELECT * FROM ratings WHERE symbol = ? AND period_end < ? ORDER BY day DESC LIMIT 1",
@@ -411,71 +362,3 @@ class Reader:
         row = rows[0]
         return {"day": row["day"], "period_end": row["period_end"], "price": row["price"],
                 "middle_value": row["middle"], "scores_out_of_100": json.loads(row["scores"])}
-
-    def _ask(self, job: Job, language: str, question: str, holding: bool) -> dict:
-        api = self.make_client()
-        page = self.service.company(job.symbol)
-        found = facts(page)
-        parts, problem = report_parts(page, self.service.cik(job.symbol))
-        links = {p["link"] for p in parts}
-        messages = [{"role": "user", "content": self._message(job, page, found, parts, language, question, holding)}]
-        job.state = "reading"
-        response = None
-        for _ in range(5):
-            response = self._send(api, job, messages)
-            links |= _seen_links(response.content)
-            if response.stop_reason != "pause_turn":
-                break
-            # A long search was paused by the server. Sending it back continues it.
-            messages.append({"role": "assistant", "content": response.content})
-        if response.stop_reason == "refusal":
-            raise Unavailable("claude_refused")
-        if response.stop_reason != "end_turn":
-            raise Unavailable("claude_incomplete", str(response.stop_reason))
-        texts = [b.text for b in response.content if b.type == "text"]
-        try:
-            body = json.loads(texts[-1])
-            missing = set(SCHEMAS[job.kind]["required"]) - body.keys()
-        except (IndexError, ValueError, AttributeError) as error:
-            raise Unavailable("claude_incomplete", str(error)) from error
-        if missing:
-            raise Unavailable("claude_incomplete", ", ".join(sorted(missing)))
-        result = {"content": check(body, found, links), "figures": found, "model": response.model,
-                  "reports": [{k: p[k] for k in ("form", "item", "filed", "link")} for p in parts],
-                  "report_problem": problem, "rating": page["verdict"]}
-        number = self.store.run(
-            "INSERT INTO readings (symbol, kind, language, period_end, made, question, body) VALUES (?,?,?,?,?,?,?)",
-            job.symbol, job.kind, language, page["period_end"], now(), question, json.dumps(result, ensure_ascii=False))
-        return {"id": number}
-
-    def _send(self, api, job: Job, messages: list[dict]):
-        searches = {"reading": 6, "check": 6, "question": 3}[job.kind]
-        try:
-            with api.beta.messages.stream(
-                model=MODEL, max_tokens=20_000, system=RULES, messages=messages,
-                tools=[{"type": "web_search_20260318", "name": "web_search", "max_uses": searches}],
-                output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMAS[job.kind]}},
-                # If a safety check declines the request, another Claude model answers it.
-                betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-            ) as stream:
-                for event in stream:
-                    if event.type == "content_block_start":
-                        what = event.content_block.type
-                        job.state = {"server_tool_use": "searching", "text": "writing"}.get(what, job.state)
-                response = stream.get_final_message()
-        except (anthropic.AnthropicError, TypeError) as error:
-            raise _explain(error) from error
-        dollars = cost(response.usage)
-        self.store.run("INSERT INTO spending (made, symbol, purpose, model, dollars, usage) VALUES (?,?,?,?,?,?)",
-                       now(), job.symbol, job.kind, response.model, dollars, response.usage.model_dump_json())
-        return response
-
-
-def _seen_links(content) -> set[str]:
-    """Every page the search returned, so that an invented link stands out."""
-    links = set()
-    for block in content:
-        if block.type == "web_search_tool_result" and isinstance(block.content, list):
-            links |= {r.url for r in block.content if getattr(r, "url", None)}
-    return links
-
