@@ -59,6 +59,11 @@ export function testSection() {
     try { const test = await api('test'); if (box.isConnected) draw(test); } catch (error) { if (box.isConnected) put(box, h('h2', {}, t('test.title')), problem(error, refresh)); }
   };
 
+  // Drawing again under a pressed mouse button would lose the click.
+  function again(wait) {
+    timer = setTimeout(() => { if (box.isConnected) box.matches(':active') ? again(200) : refresh(); }, wait);
+  }
+
   function progress(run) {
     const pause = h('button', { class: 'plain', onclick: () => { pause.disabled = true; pause.textContent = t('test.pausing'); act('pause'); } }, t('test.pause'));
     return h('div', { class: 'working', role: 'status' }, h('p', {}, t('test.running.' + run.side, { done: number(run.done, 0), total: number(run.total, 0) })),
@@ -108,7 +113,7 @@ export function testSection() {
     put(box, h('h2', {}, t('test.title')), h('p', { class: 'intro' }, t('test.what')), steps(test, newest),
       newest && (Object.keys(test.results).length ? outcomes(test) : h('p', { class: 'fine' }, t('test.first_results', { day: day(later(test.rounds[test.rounds.length - 1].day, 91)) }))),
       rounds, h('details', { class: 'more', open: listOpen }, h('summary', {}, t('test.edit', { n: test.symbols.length, count: number(test.symbols.length, 0) })), h('p', {}, t('test.edit_why')), form, h('p', { class: 'fine' }, t('test.rules'))));
-    if (test.running && test.running.running) timer = setTimeout(() => { if (box.isConnected) refresh(); }, 2500);
+    if (test.running && test.running.running) again(2500);
   }
   refresh();
   return box;

@@ -190,6 +190,7 @@ def test_a_round_of_the_forward_test(window, monkeypatch):
     box = window.locator("section.forward")
     box.get_by_text("Start the first round").click()
     box.get_by_text("Ask Claude about 2 companies").click()
+    box.locator(".chance").first.wait_for(state="attached")
     box.locator("details.round > summary").click()
     box.locator(".chance").first.wait_for()
     window.wait_for_function("() => document.querySelectorAll('.forward .chance').length === 2")
@@ -204,6 +205,27 @@ def test_a_round_of_the_forward_test(window, monkeypatch):
     box.locator("form button").click()
     box.get_by_text("The list: 1 company").wait_for()
     assert window.problems == [] and raw(window) == []
+
+
+def test_a_click_is_not_lost_while_a_round_is_drawn_again(window):
+    window.go("record")
+    box = window.locator("section.forward")
+    box.get_by_text("Start the first round").click()
+    box.get_by_text("Ask Claude about 2 companies").wait_for()
+    test = window.evaluate("() => fetch('/api/test').then((r) => r.json())")
+    test["running"].update(running=True, side="claude", at=["GOOD"])
+    asked = []
+    window.route("**/api/test", lambda route: (asked.append(1), route.fulfill(json=test)))
+    window.go("record")
+    place = box.locator("details.round > summary").bounding_box()
+    window.mouse.move(place["x"] + 40, place["y"] + place["height"] / 2)
+    window.mouse.down()
+    window.wait_for_timeout(3200)
+    window.mouse.up()
+    assert box.locator("details.round").evaluate("e => e.open")
+    before = len(asked)
+    window.wait_for_timeout(3200)
+    assert len(asked) > before and box.locator("details.round").evaluate("e => e.open")
 
 
 @pytest.mark.parametrize("language", ["en", "bg"])
